@@ -98,7 +98,11 @@ fn call(iam: &Iam, kv: &Kv, action: &str, input: &Value, scope: &Scope) -> Resul
         "AssumeRole" | "AssumeRoleWithWebIdentity" => {
             let role = need(input, "RoleArn")?;
             let session = need(input, "RoleSessionName")?;
-            if !(2..=64).contains(&session.len()) || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b"_=,.@-".contains(&b)) {
+            if !(2..=64).contains(&session.len()) {
+                let limit = if session.len() < 2 { "greater than or equal to 2" } else { "less than or equal to 64" };
+                return Err(bad(format!("1 validation error detected: Value '{session}' at 'roleSessionName' failed to satisfy constraint: Member must have length {limit}")));
+            }
+            if !session.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+=,.@-".contains(&b)) {
                 return Err(bad(format!("1 validation error detected: Value '{session}' at 'roleSessionName' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\w+=,.@-]*")));
             }
             let mut out = json!({});
