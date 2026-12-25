@@ -471,3 +471,20 @@ export type Balancer = {
   groups: { arn: string; name: string; check: string; targets: { id: string; port: number; state: string; why: string; task: string | null }[] }[]
 }
 export const listBalancers = () => local<Balancer[]>('elb')
+
+export type Machine = { stateMachineArn: string; name: string; type: string; definition?: string }
+export type Execution = { executionArn: string; name: string; status: string; startDate: number; stopDate?: number; error?: string }
+export type HistoryEvent = { id: number; previousEventId: number; type: string; timestamp: number } & Record<string, unknown>
+export type ExecutionDetail = Execution & { input: string; output?: string; cause?: string; mapRunArn?: string; definition: string; events: HistoryEvent[] }
+const states = json('states', 'AWSStepFunctions')
+export const listMachines = () => everything<Machine>(nextToken => states('ListStateMachines', { nextToken }), 'stateMachines', 'nextToken')
+export const getMachine = (stateMachineArn: string): Promise<Machine> => states('DescribeStateMachine', { stateMachineArn })
+export const createMachine = (name: string, type: string, definition: string) => states('CreateStateMachine', { name, type, definition, roleArn: 'arn:aws:iam::000000000000:role/local' })
+export const updateMachine = (stateMachineArn: string, definition: string) => states('UpdateStateMachine', { stateMachineArn, definition })
+export const deleteMachine = (stateMachineArn: string) => states('DeleteStateMachine', { stateMachineArn })
+export const startExecution = async (stateMachineArn: string, input: string): Promise<string> => (await states('StartExecution', { stateMachineArn, input })).executionArn
+export const stopExecution = (executionArn: string) => states('StopExecution', { executionArn, cause: 'Stopped in the web interface' })
+export const redrive = (executionArn: string) => states('RedriveExecution', { executionArn })
+export const listChildren = async (mapRunArn: string): Promise<Execution[]> => (await states('ListExecutions', { mapRunArn })).executions
+export const listExecutions = (machine: string) => local<Execution[]>('states/executions', 'POST', { machine })
+export const getExecution = (execution: string) => local<ExecutionDetail>('states/execution', 'POST', { execution })

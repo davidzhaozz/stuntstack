@@ -10,6 +10,7 @@ pub struct Targets {
     pub events: OnceLock<Arc<Events>>,
     pub lambda: OnceLock<Arc<Lambda>>,
     pub ecs: OnceLock<Arc<crate::ecs::Ecs>>,
+    pub sfn: OnceLock<Arc<crate::sfn::Sfn>>,
 }
 
 #[derive(Default)]
@@ -23,11 +24,11 @@ pub struct Extra<'a> {
 
 impl Targets {
     pub fn new(sqs: Arc<Sqs>) -> Arc<Targets> {
-        Arc::new(Targets { sqs, sns: OnceLock::new(), events: OnceLock::new(), lambda: OnceLock::new(), ecs: OnceLock::new() })
+        Arc::new(Targets { sqs, sns: OnceLock::new(), events: OnceLock::new(), lambda: OnceLock::new(), ecs: OnceLock::new(), sfn: OnceLock::new() })
     }
 
     pub fn supported(arn: &str) -> bool {
-        ["arn:aws:sqs:", "arn:aws:sns:", "arn:aws:lambda:"].iter().any(|p| arn.starts_with(p)) || (arn.starts_with("arn:aws:events:") && arn.contains(":event-bus/"))
+        ["arn:aws:sqs:", "arn:aws:sns:", "arn:aws:lambda:"].iter().any(|p| arn.starts_with(p)) || (arn.starts_with("arn:aws:states:") && arn.contains(":stateMachine:")) || (arn.starts_with("arn:aws:events:") && arn.contains(":event-bus/"))
     }
 
     /// Whether something with this ARN is there to receive messages.
@@ -36,6 +37,7 @@ impl Targets {
             "sqs" => self.sqs.queue(arn).is_ok(),
             "sns" => self.sns.get().is_some_and(|s| s.topic(arn).is_ok()),
             "lambda" => self.lambda.get().is_some_and(|l| l.exists(arn)),
+            "states" => self.sfn.get().is_some_and(|s| s.exists(arn)),
             _ => false,
         }
     }
@@ -63,6 +65,7 @@ impl Targets {
                 self.sns.get().ok_or_else(off)?.publish(arn, &m).map(drop).map_err(|e| e.message)
             }
             "lambda" => self.lambda.get().ok_or_else(off)?.later(arn, body.to_string().into()).map(drop).map_err(|e| e.message),
+            "states" => self.sfn.get().ok_or_else(off)?.from_event(arn, body),
             "events" => {
                 let (source, kind) = x.event.unwrap_or(("homecloud", "Event"));
                 self.events.get().ok_or_else(off)?.from_service(arn, source, kind, json!([]), serde_json::from_str(body).unwrap_or(json!({"body": body})));

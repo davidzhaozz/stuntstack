@@ -105,6 +105,14 @@ pub async fn handle(app: &App, req: Request<Body>) -> Response<Body> {
                 Err(e) => bad(e),
             }
         }
+        (Method::POST, "states/executions" | "states/execution") => {
+            let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let r = if path.ends_with('s') { app.sfn.overview(v["machine"].as_str().unwrap_or("")) } else { app.sfn.detail(v["execution"].as_str().unwrap_or("")) };
+            match r {
+                Ok(v) => reply(200, v),
+                Err(e) => bad(e.message),
+            }
+        }
         (Method::GET, "elb") => match app.elb.overview() {
             Ok(v) => reply(200, v),
             Err(e) => bad(e.message),

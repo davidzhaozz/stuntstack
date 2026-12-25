@@ -371,9 +371,52 @@ test('run a task with a sidecar, then a service behind a load balancer', { skip:
   await page.getByText('0 of 0 running').or(page.getByText('A service keeps a number of tasks running.')).waitFor({ timeout: 30000 })
 })
 
+test('draw a workflow, run it, and look into a step', async () => {
+  await page.goto(`${base}/_console/states`)
+  await button('Create').click()
+  await page.getByLabel('Name', { exact: true }).fill('orders')
+  assert.match(await page.getByLabel('Definition, in Amazon States Language').inputValue(), /Check order/)
+  const step = (more = {}) => ({ Type: 'Pass', End: true, ...more })
+  await page.getByLabel('Definition, in Amazon States Language').fill(JSON.stringify({ StartAt: 'Check order', States: {
+    'Check order': { Type: 'Choice', Choices: [{ Variable: '$.amount', NumericGreaterThan: 100, Next: 'Pause' }], Default: 'Prepare' },
+    Pause: { Type: 'Wait', Seconds: 60, Next: 'Prepare' },
+    Prepare: { Type: 'Parallel', Next: 'Save', Branches: [
+      { StartAt: 'Pack', States: { Pack: step({ Next: 'Label', End: undefined }), Label: step() } },
+      { StartAt: 'Each item', States: { 'Each item': { Type: 'Map', ItemsPath: '$.items', End: true, ItemProcessor: { StartAt: 'Pick', States: { Pick: step() } } } } }] },
+    Save: { Type: 'Task', Resource: 'arn:aws:states:::dynamodb:putItem', Parameters: { TableName: 'not-there', Item: { id: { S: '1' } } }, Catch: [{ ErrorEquals: ['DynamoDB.ResourceNotFoundException'], ResultPath: '$[0].error', Next: 'Tell someone' }], Next: 'Done' },
+    'Tell someone': { Type: 'Pass', Next: 'Done' }, Done: { Type: 'Succeed' } } }))
+  await page.getByRole('dialog').getByRole('button', { name: 'Create state machine' }).click()
+  const state = name => page.locator('.state').filter({ has: page.locator('title', { hasText: new RegExp(`^${name}:`) }) })
+  await state('Tell someone').waitFor()
+  // No two boxes of the drawing may overlap, unless one is inside the other.
+  const clash = await page.locator('.state rect').evaluateAll(all => { const r = all.map(e => e.getBoundingClientRect()); const has = (a, b) => a.left <= b.left && a.right >= b.right && a.top <= b.top && a.bottom >= b.bottom; return r.some((a, i) => r.some((b, j) => i < j && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom && !has(a, b) && !has(b, a))) })
+  assert.equal(clash, false)
+  await button('Start execution').click()
+  await page.getByLabel('Input, in JSON').fill('{"amount": 5, "items": ["a", "b"]}')
+  await page.getByRole('dialog').getByRole('button', { name: 'Start execution' }).click()
+  await page.locator('.state.succeeded').filter({ hasText: 'Done' }).waitFor()
+  assert.equal(await page.locator('.state.caught').count(), 1)
+  await page.locator('text.kind', { hasText: 'Pass, 2 times' }).waitFor()
+  await state('Save').click()
+  const about = page.getByLabel('Step Save')
+  await about.getByText('Task failed').waitFor()
+  await about.getByText('DynamoDB.ResourceNotFoundException').first().waitFor()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sfn.png` })
+  await button('Close').click()
+  await button('Start execution').click()
+  await page.getByLabel('Input, in JSON').fill('{"amount": 500, "items": []}')
+  await page.getByRole('dialog').getByRole('button', { name: 'Start execution' }).click()
+  await page.locator('.state.running').filter({ hasText: 'Pause' }).waitFor()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sfn-running.png` })
+  await button('Stop').click()
+  await page.getByText('Stopped in the web interface').first().waitFor()
+  await button('Continue from the failed step').click()
+  await page.locator('.state.running').filter({ hasText: 'Pause' }).waitFor()
+})
+
 test('fits a phone, with no script errors', async () => {
   await page.setViewportSize({ width: 390, height: 800 })
-  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui']) {
+  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui', 'states/orders']) {
     await page.goto(`${base}/_console/${p}`)
     await page.locator('h1').first().waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${p} scrolls sideways`)

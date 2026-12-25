@@ -25,7 +25,7 @@ CLOSE = {
     "xray": ("Built", "Our own code", "Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph"),
     "ecs": ("Built", "Docker containers", "Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks, services; no autoscaling or VPC isolation"),
     "ecr": (4, "A local image registry", "No vulnerability scanning"),
-    "stepfunctions": (5, "Our own workflow engine", "Standard and Express, JSONPath and JSONata"),
+    "stepfunctions": ("Built", "Our own workflow engine", "Standard and Express, JSONPath and JSONata, distributed maps; tasks can call only services built here"),
     "scheduler": (5, "Our own code", ""),
     "pipes": (5, "Our own code", "Sources and targets built here only"),
     "kinesis": (7, "Our own code", "Throughput limits are not simulated"),
@@ -118,9 +118,9 @@ CANNOT = {
         "ds ds-data pca-connector-ad pca-connector-scep",
 }
 STAGES = [
-    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime"),
+    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime"),
     (4, "A local image registry (ECR)"),
-    (5, "Step Functions, EventBridge Scheduler and Pipes"),
+    (5, "EventBridge Scheduler and Pipes"),
     (6, "The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser"),
     (7, "Databases, caches, sign-in, email, and CloudWatch metrics"),
     (8, "Only when a project needs it"),
@@ -165,7 +165,7 @@ This sorts all {total} services in the AWS SDK (botocore {botocore.__version__},
 | Cannot copy | {len(cannot)} | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | {len(unsorted)} | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 

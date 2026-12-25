@@ -10,13 +10,13 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Cannot copy | 237 | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | 28 | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 
-- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime
+- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime
 - **Stage 4:** A local image registry (ECR)
-- **Stage 5:** Step Functions, EventBridge Scheduler and Pipes
+- **Stage 5:** EventBridge Scheduler and Pipes
 - **Stage 6:** The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser
 - **Stage 7:** Databases, caches, sign-in, email, and CloudWatch metrics
 - **Stage 8:** Only when a project needs it
@@ -42,8 +42,8 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | API Gateway | Built | Our own code | REST APIs; mapping templates cover common uses; throttling and caching are not applied |
 | XRay | Built | Our own code | Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph |
 | ECS | Built | Docker containers | Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks, services; no autoscaling or VPC isolation |
+| Step Functions | Built | Our own workflow engine | Standard and Express, JSONPath and JSONata, distributed maps; tasks can call only services built here |
 | ECR | 4 | A local image registry | No vulnerability scanning |
-| Step Functions | 5 | Our own workflow engine | Standard and Express, JSONPath and JSONata |
 | Scheduler | 5 | Our own code |  |
 | Pipes | 5 | Our own code | Sources and targets built here only |
 | Kinesis | 7 | Our own code | Throughput limits are not simulated |

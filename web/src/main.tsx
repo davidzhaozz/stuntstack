@@ -7,6 +7,7 @@ import { Bedrock } from './Bedrock'
 import { Dynamo } from './Dynamo'
 import { Ecs } from './Ecs'
 import { Elb } from './Elb'
+import { Sfn } from './Sfn'
 import { Events } from './Events'
 import { Sns } from './Sns'
 import { Sqs } from './Sqs'
@@ -22,7 +23,7 @@ import { S3 } from './S3'
 import { Copy, Link, message } from './ui'
 import './style.css'
 
-const planned = ['Step Functions', 'AgentCore Memory, Gateway and Identity']
+const planned = ['AgentCore Memory, Gateway and Identity']
 
 function Connect() {
   const url = location.origin.replace('localhost', '127.0.0.1')
@@ -69,6 +70,7 @@ function App() {
         <Link to="models" aria-current={current('models')}>Models</Link>
         <Link to="addons" aria-current={current('addons')}>Add-ons</Link>
         <Link to="lambda" aria-current={current('lambda')}>Lambda</Link>
+        <Link to="states" aria-current={current('states')}>Step Functions</Link>
         <Link to="ecs" aria-current={current('ecs')}>ECS and Fargate</Link>
         <Link to="elb" aria-current={current('elb')}>Load balancers</Link>
         <Link to="apigateway" aria-current={current('apigateway')}>API Gateway</Link>
@@ -93,6 +95,7 @@ function App() {
         {page === 'addons' && <Addons />}
         {page === 'lambda' && <Lambda name={arg} />}
         {page === 'ecs' && <Ecs name={arg} />}
+        {page === 'states' && <Sfn name={arg} />}
         {page === 'elb' && <Elb name={arg} />}
         {page === 'apigateway' && <Gateway id={arg} />}
         {page === 'logs' && <Logs name={arg} />}
@@ -109,7 +112,7 @@ function App() {
         {page === 'events' && <Events name={arg} />}
         {page === 'agentcore' && <AgentCore id={arg} />}
         {page === 'models' && settings && <Models settings={settings} onSaved={setSettings} />}
-        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs', 'xray', 'ecs', 'elb'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
+        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs', 'xray', 'ecs', 'elb', 'states'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
       </main>
     </>
   )

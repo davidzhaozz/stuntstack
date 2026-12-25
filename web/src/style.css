@@ -184,3 +184,21 @@ form.inline select, form.inline button { flex: none; width: auto; }
 .count { grid-template-columns: auto 5.5rem !important; align-items: center; }
 .count input { width: 5.5rem !important; }
 .events li { padding: 3px 0; font-size: 14px; }
+.flow { padding: 4px 0; }
+.flow svg { display: block; }
+.state rect { fill: var(--paper); stroke: #7d969c; }
+.state.outer rect { fill: #f1f6f7; stroke-dasharray: 5 4; }
+.state text { font-weight: 600; font-size: 14px; fill: var(--ink); }
+.state .kind, .state tspan { font-weight: 400; font-size: 12px; fill: var(--quiet); }
+.state[role=button] { cursor: pointer; }
+.state[role=button]:focus { outline: none; }
+.state:focus-visible rect { stroke: var(--amber); stroke-width: 3; }
+.state.succeeded rect { fill: #dcefe4; stroke: var(--green); }
+.state.running rect { fill: #fdf0cc; stroke: var(--amber); }
+.state.caught rect { fill: #fbe9d9; stroke: #b5651d; }
+.state.failed rect, .state.timed_out rect, .state.aborted rect { fill: #f8dfdb; stroke: var(--red); }
+.state.outer.succeeded rect, .state.outer.running rect, .state.outer.failed rect { fill: #f1f6f7; }
+.state.chosen rect { stroke-width: 2.5; }
+.arrow { fill: none; stroke: #5f7c83; stroke-width: 1.5; }
+.arrow.caught { stroke-dasharray: 4 4; }
+#tip path { fill: #5f7c83; }

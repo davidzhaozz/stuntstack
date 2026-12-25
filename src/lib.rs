@@ -16,6 +16,7 @@ mod events;
 mod eventstream;
 mod httpevent;
 mod iam;
+mod jsonata;
 mod jsonpath;
 mod kms;
 mod kv;
@@ -30,6 +31,7 @@ mod s3;
 mod schedule;
 mod secrets;
 mod seed;
+mod sfn;
 mod sns;
 mod sqs;
 mod ssm;
@@ -75,6 +77,7 @@ struct App {
     api: Arc<api::Api>,
     ecs: Arc<ecs::Ecs>,
     elb: Arc<elb::Elb>,
+    sfn: Arc<sfn::Sfn>,
 }
 
 /// What the request's SigV4 credential scope says about it.
@@ -141,6 +144,7 @@ fn host_allowed(host: &str, extra: &[String]) -> bool {
         return true;
     }
     let name = host.split(':').next().unwrap_or("");
+    let name = name.strip_prefix("sync-").unwrap_or(name);
     // Names without dots are container names; the rest cannot be public DNS names.
     !name.contains('.')
         || name.ends_with(".localhost")
@@ -218,7 +222,7 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         let body = serde_json::json!({
             "status": "running",
             "version": env!("CARGO_PKG_VERSION"),
-            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway", "ecs", "elasticloadbalancing"],
+            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway", "ecs", "elasticloadbalancing", "states"],
         });
         let res = Response::builder().header("content-type", "application/json");
         return ("health", res.body(Body::from(body.to_string())).unwrap());
@@ -269,6 +273,7 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         Some("apigateway") => ("apigateway", app.api.handle(req, query, scope.as_ref().unwrap()).await),
         // Sending to a WebSocket client; the connection's ID says which API it belongs to.
         Some("execute-api") if path.contains("/@connections/") => ("execute-api", app.api.manage_socket(&path, req).await),
+        Some("states") => ("states", app.sfn.handle(req, scope.as_ref().unwrap()).await),
         Some("ecs") => ("ecs", app.ecs.handle(req, scope.as_ref().unwrap()).await),
         Some("elasticloadbalancing") => ("elb", app.elb.handle(req, scope.as_ref().unwrap(), request_id).await),
         Some("xray") => ("xray", app.xray.handle(req).await),
@@ -330,6 +335,8 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let events = events::Events::open(&config.data_dir, kv.clone(), targets.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let lambda = lambda::Lambda::new(&config.data_dir, kv.clone(), s3.clone(), logs.clone(), dynamo.clone(), targets.clone(), containers.clone(), xray.clone(), base.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let own = own::Own::new(&containers);
+    let sfn = sfn::Sfn::new(kv.clone(), logs.clone(), xray.clone(), own.clone(), targets.clone(), s3.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let _ = targets.sfn.set(sfn.clone());
     let api = api::Api::new(kv.clone(), lambda.clone(), xray.clone(), own.clone(), &containers, &base);
     let elb = elb::Elb::new(kv.clone(), &containers, &base).map_err(|e| std::io::Error::other(e.message))?;
     let _ = elb.lambda.set(lambda.clone());
@@ -345,8 +352,9 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     tokio::spawn(secrets.clone().watch());
     tokio::spawn(elb.clone().watch());
     tokio::spawn(ecs.clone().watch());
+    tokio::spawn(sfn.clone().watch());
     println!("Listening on http://{} with data in {}", listener.local_addr()?, config.data_dir.display());
-    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb }));
+    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb, sfn }));
     if let Some(d) = daemon {
         tokio::spawn(axum::serve(d, app.clone()).into_future());
     }
@@ -388,7 +396,7 @@ mod tests {
         for bad in ["https://evil.com", "http://localhost.evil.com", "null"] {
             assert!(!origin_allowed(bad, &[]), "{bad}");
         }
-        for ok in ["127.0.0.1:4566", "localhost", "pics.s3.localhost:4566", "emulator:4566", "host.docker.internal:4566", "[::1]:4566"] {
+        for ok in ["127.0.0.1:4566", "localhost", "pics.s3.localhost:4566", "emulator:4566", "host.docker.internal:4566", "sync-172.18.0.3:4566", "[::1]:4566"] {
             assert!(host_allowed(ok, &[]), "{ok}");
         }
         assert!(!host_allowed("rebind.evil.com:4566", &[]));

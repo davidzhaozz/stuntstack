@@ -31,6 +31,7 @@ Current AWS SDKs read these, so code needs no changes.
 |---|---|
 | Lambda | Python, Node.js, Java, .NET, Ruby, custom runtimes and container images, in AWS's own runtime images. Versions, aliases, layers, URLs, streamed answers, asynchronous calls with retries and destinations, and triggers from SQS and DynamoDB streams |
 | ECS and Fargate | Clusters, task definitions, tasks and services as real containers: sidecars that share `localhost` and volumes, start order, health checks, secrets, restart policies, rolling deployments with rollback, Service Connect names, and starts from EventBridge rules |
+| Step Functions | Standard and Express workflows in JSONPath and JSONata: every state type, variables, retries and catchers, distributed maps with S3 files, task tokens, activities, versions and aliases, redrive, `TestState`, and a live drawing of each run. Calls Lambda, ECS, SQS, SNS, DynamoDB, EventBridge, API Gateway, Bedrock, S3, Secrets Manager and other workflows |
 | Load balancers | Application load balancers with listeners, rules, weights, redirects, health checks, WebSockets, and targets in ECS, Lambda or at an IP address |
 | API Gateway | HTTP, REST and WebSocket APIs: Lambda, HTTP, mock and AWS service integrations, mapping templates, validation, API keys, CORS, and JWT and Lambda authorizers |
 | CloudWatch Logs | Groups, streams, retention and filter patterns. Functions write here by themselves |
@@ -39,7 +40,7 @@ Current AWS SDKs read these, so code needs no changes.
 | DynamoDB | Tables, all expression types, global and local indexes, transactions, batches, parallel scans, expiry (TTL) and change streams |
 | SQS | Standard and FIFO queues, long polling, delays, dead-letter queues, returning messages from them, batches |
 | SNS | Topics to SQS and web addresses, filters, FIFO topics, batches, retries and dead-letter queues. Also sends to Lambda. Email and SMS are shown in the web interface, not sent |
-| EventBridge | Buses, rules with every pattern type, schedules, input transformers, archives and replays. Targets: SQS, SNS, Lambda, ECS tasks and other buses |
+| EventBridge | Buses, rules with every pattern type, schedules, input transformers, archives and replays. Targets: SQS, SNS, Lambda, ECS tasks, state machines and other buses |
 | Secrets Manager | Versions and their labels, recovery window, batches, random passwords, and rotation with your own function |
 | Parameter Store | All three types, versions, labels, paths, and links to secrets |
 | KMS | Encryption, data keys, signatures and message codes with real cryptography; aliases and rotation |
@@ -49,7 +50,7 @@ Current AWS SDKs read these, so code needs no changes.
 | AgentCore Runtime | Create, update, version, invoke, stream and stop agents. Runs your container image, one container per session, with HTTP, MCP, A2A and AG-UI ports |
 | Everything else | Answers `NotImplemented` |
 
-Planned next: Step Functions, and the rest of AgentCore.
+Planned next: the rest of AgentCore.
 
 ### Differences from AWS
 
@@ -66,6 +67,7 @@ Planned next: Step Functions, and the rest of AgentCore.
 - Limits on speed, such as provisioned capacity, are never applied.
 - Lambda: the first use of a language downloads its runtime image, 200 to 700 MB. Failed asynchronous calls are retried after seconds, not minutes, and waiting ones are lost when the emulator stops. Triggers handle one batch at a time. Kinesis, Kafka and MQ triggers, SnapStart, VPC settings and file systems are refused.
 - ECS: tasks run on this computer whatever their launch type. Task roles, security groups and subnets are accepted but not enforced. All tasks share one network and can reach each other. Restarting the emulator stops all tasks; services then start new ones. Automatic scaling, FireLens, daemon services, blue/green deployments, managed EBS volumes and `ecs:ExecuteCommand` are refused. EFS volumes are kept as ordinary Docker volumes.
+- Step Functions: a workflow that uses a service which is not built here is refused when you create it. `http:invoke`, encryption settings, and changing a map run while it runs are refused as well. Restarting the emulator stops running executions; redrive them to go on from the step they were in. The last 1,000 executions of each workflow are kept.
 - Load balancers: every listener answers on the emulator's own port, and HTTPS listeners answer over plain HTTP. New targets are checked every second or so, not at the interval you set. Sticky sessions, sign-in actions, and network, gateway and classic load balancers are refused.
 - API Gateway: throttling, quotas and caching are saved but not applied. Importing OpenAPI files, private integrations, custom domains and Cognito authorizers are refused.
 - CloudWatch Logs has no Insights queries, subscription filters or metric filters. CloudWatch metrics and alarms are not built.
@@ -89,6 +91,7 @@ Code in Lambda, ECS and AgentCore gets `AWS_ENDPOINT_URL` set, so its AWS SDK fi
 - ECS uses images you built on this computer as they are. An image name in your private ECR registry, such as `123456789012.dkr.ecr.us-east-1.amazonaws.com/shop:1`, uses your local image `shop:1`. The emulator never signs in to AWS to download one.
 - The ports of a task are open on 127.0.0.1 under a free port, listed in `networkBindings` and in the web interface. To open a shell in a container, use the `docker exec` command shown there.
 - Load balancers get names such as `http://web-1a2b3c4d.elb.us-east-1.localhost:4566`, or use `http://127.0.0.1:4566/_elb/web/`. With several listeners, HTTPS comes first; `/_elb/web:8080/` picks one by its port.
+- `StartSyncExecution` and `TestState` put `sync-` in front of the host name, which `127.0.0.1` cannot have. In containers this just works. On your computer, turn it off in the client: `Config(inject_host_prefix=False)` in Python, `disableHostPrefix: true` in TypeScript. Or use `http://aws.localhost:4566` as the endpoint, if your system resolves such names (macOS does).
 - APIs and function URLs get addresses such as `http://abc123.execute-api.us-east-1.localhost:4566`. Browsers open these. Where the name does not resolve, use `http://127.0.0.1:4566/_api/abc123/` or `/_url/abc123/`.
 
 ## Example

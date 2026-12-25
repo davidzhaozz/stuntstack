@@ -132,10 +132,13 @@ impl Containers {
             // An IP address, because SDKs put bucket names in front of host names.
             let (network, host) = self.own_network().await?;
             settings["NetworkMode"] = json!(network);
+            // SDKs put "sync-" in front of the host name to run a workflow and wait for it.
+            settings["ExtraHosts"] = json!([format!("sync-{host}:{host}")]);
             return Ok(Link { network: Some(network), host, settings, ports });
         }
+        settings["ExtraHosts"] = json!(["sync-host.docker.internal:host-gateway"]);
         if cfg!(target_os = "linux") {
-            settings["ExtraHosts"] = json!(["host.docker.internal:host-gateway"]);
+            settings["ExtraHosts"] = json!(["host.docker.internal:host-gateway", "sync-host.docker.internal:host-gateway"]);
         }
         Ok(Link { network: None, host: "host.docker.internal".into(), settings, ports })
     }
