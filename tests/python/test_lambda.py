@@ -119,8 +119,9 @@ def test_invoke_reuses_containers(fn, call):
 def test_context_env_and_role(fn, call, aws):
     ctx = base64.b64encode(json.dumps({"custom": {"k": "v"}}).encode()).decode()
     c = call(fn, {"do": "context"}, ClientContext=ctx)[1]
+    # Docker's clock can be a few milliseconds behind, which makes the time left look longer.
     assert (c["name"], c["version"], c["memory"], c["client"]) == (fn, "$LATEST", "128", {"k": "v"})
-    assert c["arn"] == f"arn:aws:lambda:us-east-1:000000000000:function:{fn}" and 0 < c["left"] <= 20000 and c["group"] == f"/aws/lambda/{fn}"
+    assert c["arn"] == f"arn:aws:lambda:us-east-1:000000000000:function:{fn}" and 0 < c["left"] <= 20100 and c["group"] == f"/aws/lambda/{fn}"
     assert call(fn, {"do": "who"})[1] == f"arn:aws:sts::000000000000:assumed-role/fn/{fn}"
     e = call(fn, {"do": "env"})[1]
     assert e["AWS_EXECUTION_ENV"] == "AWS_Lambda_python3.13" and e["_HANDLER"] == "app.handler" and e["AWS_REGION"] == "us-east-1" and "Root=" in e["_X_AMZN_TRACE_ID"]

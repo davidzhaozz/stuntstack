@@ -3,3 +3,5 @@ pytest
 cryptography
 aws-xray-sdk
 websockets
+bedrock-agentcore
+mcp

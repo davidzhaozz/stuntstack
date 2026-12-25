@@ -38,14 +38,23 @@ impl Own {
 
     #[allow(clippy::too_many_arguments)]
     pub async fn request(&self, service: &str, region: &str, account: &str, method: &str, path: &str, headers: &[(&str, String)], body: impl Into<reqwest::Body>) -> Result<Reply, String> {
+        let r = self.open(service, region, account, method, path, headers, body).await?;
+        Ok(Reply { status: r.status().as_u16(), headers: r.headers().clone(), body: r.bytes().await.map_err(|e| e.to_string())? })
+    }
+
+    /// The same, but the reply can be read as it comes.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn open(&self, service: &str, region: &str, account: &str, method: &str, path: &str, headers: &[(&str, String)], body: impl Into<reqwest::Body>) -> Result<reqwest::Response, String> {
         let method = method.parse().map_err(|_| "unknown HTTP method".to_string())?;
-        let mut r = self.http.request(method, format!("{}{path}", self.base)).body(body)
-            .header("authorization", format!("AWS4-HMAC-SHA256 Credential={account}/20260101/{region}/{service}/aws4_request, SignedHeaders=host, Signature=local"));
+        let mut r = self.http.request(method, format!("{}{path}", self.base)).body(body);
+        // A caller may bring proof of its own, such as a person's token.
+        if !headers.iter().any(|h| h.0.eq_ignore_ascii_case("authorization")) {
+            r = r.header("authorization", format!("AWS4-HMAC-SHA256 Credential={account}/20260101/{region}/{service}/aws4_request, SignedHeaders=host, Signature=local"));
+        }
         for (k, v) in headers {
             r = r.header(*k, v);
         }
-        let r = r.send().await.map_err(|e| e.to_string())?;
-        Ok(Reply { status: r.status().as_u16(), headers: r.headers().clone(), body: r.bytes().await.map_err(|e| e.to_string())? })
+        r.send().await.map_err(|e| e.to_string())
     }
 
     /// Calls one operation of a JSON service. A refusal comes back as its error code and message.

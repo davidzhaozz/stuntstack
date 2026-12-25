@@ -106,8 +106,8 @@ def test_missing_image_and_unsupported_settings(cloud):
     assert r["status"] == "CREATE_FAILED" and "docker build" in r["failureReason"]
     with pytest.raises(ClientError, match="not usable"):
         invoke(cloud, r["agentRuntimeArn"])
-    with pytest.raises(ClientError, match="authorizerConfiguration"):
-        make(cloud, authorizerConfiguration={"customJWTAuthorizer": {"discoveryUrl": "https://x.test/.well-known/openid-configuration", "allowedClients": ["a"]}})
+    with pytest.raises(ClientError, match="codeConfiguration|from S3"):
+        cloud.control.create_agent_runtime(agentRuntimeName="code", roleArn="arn:aws:iam::000000000000:role/agent", networkConfiguration={"networkMode": "PUBLIC"}, agentRuntimeArtifact={"codeConfiguration": {"code": {"s3": {"bucket": "bucket", "prefix": "x"}}, "runtime": "PYTHON_3_13", "entryPoint": ["main.py"]}})
 
 
 def test_versions_and_endpoints(cloud):

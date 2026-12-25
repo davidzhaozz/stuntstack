@@ -414,11 +414,86 @@ test('draw a workflow, run it, and look into a step', async () => {
   await page.locator('.state.running').filter({ hasText: 'Pause' }).waitFor()
 })
 
+test('memory, gateway and identity of agents', async () => {
+  // Plays a model and a web API. The first answer of the model is broken.
+  let asked = 0
+  const web = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      if (req.url.startsWith('/api/chat')) { if (!asked++) { res.statusCode = 500; return res.end('{"error": "too busy"}') } return res.end(JSON.stringify({ message: { content: '[{"fact": "The user lives in Oslo."}]' }, done: true, done_reason: 'stop' }) + '\n') }
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify(req.url.startsWith('/api/') ? { models: [{ name: 'm', size: 1 }], version: '1' } : { path: req.url }))
+    })
+  }).listen(0, '127.0.0.1')
+  await new Promise(r => web.on('listening', r))
+  const url = `http://127.0.0.1:${web.address().port}`
+  const model = change => fetch(`${base}/_console/api/model`, { method: 'PUT', body: JSON.stringify({ provider: 'ollama', ...change }) })
+  await model({ ollama_url: url, ollama_model: 'm' })
+  try {
+    await page.goto(`${base}/_console/memory`)
+    await button('Create memory').click()
+    await page.getByLabel('Name', { exact: true }).fill('helper')
+    await page.getByRole('dialog').getByRole('button', { name: 'Create memory' }).click()
+    await page.getByText('Nothing yet.').waitFor()
+    await page.getByLabel('Message', { exact: true }).fill('I live in Oslo')
+    await button('Add message').click()
+    await page.getByLabel('Messages').getByText('I live in Oslo').waitFor()
+    await page.getByText('too busy').waitFor()
+    await button('Try again').click()
+    await page.getByText('The user lives in Oslo.').waitFor()
+    await page.getByLabel('Search what it learned').fill('where does the user live')
+    await button('Search').click()
+    await page.getByRole('columnheader', { name: 'Match' }).waitFor()
+    await shot('memory')
+
+    await page.goto(`${base}/_console/gateways`)
+    await button('Create gateway').click()
+    await page.getByLabel('Name', { exact: true }).fill('ui-tools')
+    await page.getByRole('dialog').getByRole('button', { name: 'Create gateway' }).click()
+    await page.getByText('It has no targets yet').waitFor()
+    await button('Add target').click()
+    await page.getByLabel('Kind').selectOption('openApiSchema')
+    await page.getByLabel('Name', { exact: true }).fill('shop')
+    await page.getByLabel('OpenAPI description').fill(`openapi: 3.0.0\nservers: [{url: '${url}'}]\npaths:\n  /items/{id}:\n    get:\n      operationId: item\n      summary: One item of the shop\n      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]\n`)
+    await page.getByRole('dialog').getByRole('button', { name: 'Add target' }).click()
+    await button('Try it').click()
+    assert.deepEqual(JSON.parse(await page.getByLabel('Arguments, in JSON').inputValue()), { id: 1 })
+    await button('Call tool').click()
+    await page.getByLabel('Answer').getByText('"/items/1"').waitFor()
+    await page.getByRole('cell', { name: 'Answered' }).waitFor()
+    await shot('gateway')
+
+    await page.goto(`${base}/_console/identity`)
+    await button('Add API key').click()
+    await page.getByLabel('Name', { exact: true }).fill('maps')
+    await page.getByLabel('API key', { exact: true }).fill('hush')
+    await page.getByRole('dialog').getByRole('button', { name: 'Add API key' }).click()
+    await page.getByRole('cell', { name: 'maps' }).waitFor()
+    await button('Add OAuth provider').click()
+    await page.getByLabel('Name', { exact: true }).fill('login')
+    await page.getByLabel('Discovery address').fill(`${url}/.well-known/openid-configuration`)
+    await page.getByLabel('Client ID').fill('me')
+    await page.getByLabel('Client secret').fill('hush')
+    await page.getByRole('dialog').getByRole('button', { name: 'Add OAuth provider' }).click()
+    await page.getByText('Custom OAuth').waitFor()
+    await button('Change').first().click()
+    await page.getByLabel('One address on each line').fill('http://localhost:3000/back')
+    await button('Save addresses').click()
+    await page.getByRole('cell', { name: 'http://localhost:3000/back' }).waitFor()
+    await shot('identity')
+    await page.getByRole('row', { name: /maps/ }).getByRole('button', { name: 'Delete' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete provider' }).click()
+    await page.getByRole('cell', { name: 'maps' }).waitFor({ state: 'detached' })
+  } finally { web.closeAllConnections(); web.close() }
+})
+
 test('fits a phone, with no script errors', async () => {
   await page.setViewportSize({ width: 390, height: 800 })
-  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui', 'states/orders']) {
+  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui', 'states/orders', 'memory', 'gateways', 'identity']) {
     await page.goto(`${base}/_console/${p}`)
     await page.locator('h1').first().waitFor()
+    // Look inside the first thing in a list, too.
+    if (['memory', 'gateways'].includes(p)) { await page.locator('.buckets li a').first().click(); await page.locator('.agent h2').waitFor() }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${p} scrolls sideways`)
   }
   assert.deepEqual(problems, [])

@@ -17,6 +17,8 @@ mod eventstream;
 mod httpevent;
 mod iam;
 mod jsonata;
+mod jwt;
+mod similar;
 mod jsonpath;
 mod kms;
 mod kv;
@@ -163,10 +165,10 @@ struct Site {
 fn site(host: &str, path: &str) -> Option<Site> {
     let mut labels = host.split('.');
     let (id, service) = (labels.next()?, labels.next().unwrap_or(""));
-    if host.split(':').next().is_some_and(|h| h.ends_with(".localhost")) && let Some(kind) = ["lambda-url", "execute-api", "elb"].into_iter().find(|k| *k == service) {
+    if host.split(':').next().is_some_and(|h| h.ends_with(".localhost")) && let Some(kind) = ["lambda-url", "execute-api", "elb", "gateway"].into_iter().find(|k| *k == service) {
         return Some(Site { kind, id: id.into(), path: path.into(), domain: host.into() });
     }
-    let (kind, rest) = path.strip_prefix("/_url/").map(|r| ("lambda-url", r)).or(path.strip_prefix("/_api/").map(|r| ("execute-api", r))).or(path.strip_prefix("/_elb/").map(|r| ("elb", r)))?;
+    let (kind, rest) = path.strip_prefix("/_url/").map(|r| ("lambda-url", r)).or(path.strip_prefix("/_api/").map(|r| ("execute-api", r))).or(path.strip_prefix("/_elb/").map(|r| ("elb", r))).or(path.strip_prefix("/_gateway/").map(|r| ("gateway", r)))?;
     let (id, rest) = rest.split_once('/').unwrap_or((rest, ""));
     Some(Site { kind, id: id.into(), path: format!("/{rest}"), domain: host.into() })
 }
@@ -185,9 +187,9 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
         || origin.as_deref().is_some_and(|o| !origin_allowed(o, &app.config.allow_origins));
     let site = site(host, &path).filter(|_| !blocked);
     // Functions and APIs answer for themselves, including the CORS headers browsers ask about.
-    let own = site.is_some();
+    let own = site.as_ref().is_some_and(|s| s.kind != "gateway");
     let (service, mut res) = if let Some(s) = site {
-        let r = if s.kind == "elb" { app.elb.serve(&s.id, &s.path, req).await } else if s.kind == "lambda-url" { app.lambda.serve_url(&s.id, &s.path, &s.domain, req).await } else { app.api.serve(&s.id, &s.path, &s.domain, req).await };
+        let r = if s.kind == "gateway" { app.agents.gateway.serve(&s.id, &s.path, &s.domain, req).await } else if s.kind == "elb" { app.elb.serve(&s.id, &s.path, req).await } else if s.kind == "lambda-url" { app.lambda.serve_url(&s.id, &s.path, &s.domain, req).await } else { app.api.serve(&s.id, &s.path, &s.domain, req).await };
         (s.kind, r)
     } else if blocked {
         let e = AwsError::new(403, "AccessForbidden", "This browser origin or host name is not allowed; see --allow-origin");
@@ -206,7 +208,7 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
         h.insert("access-control-allow-methods", HeaderValue::from_static("GET, PUT, POST, DELETE, HEAD"));
         // "*" does not cover response headers a page wants to read by name in every browser.
         h.insert("access-control-expose-headers", HeaderValue::from_static(
-            "ETag, Content-Length, Content-Range, Last-Modified, x-amz-request-id, x-amz-version-id, x-amz-delete-marker, x-amz-restore, x-amz-storage-class, x-amz-checksum-crc32, x-amz-checksum-crc64nvme, x-amz-checksum-sha256",
+            "Mcp-Session-Id, WWW-Authenticate, ETag, Content-Length, Content-Range, Last-Modified, x-amz-request-id, x-amz-version-id, x-amz-delete-marker, x-amz-restore, x-amz-storage-class, x-amz-checksum-crc32, x-amz-checksum-crc64nvme, x-amz-checksum-sha256",
         ));
         if let Some(w) = wanted_headers {
             h.insert("access-control-allow-headers", w);
@@ -249,6 +251,14 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
     let bearer = req.headers().get("authorization").is_some_and(|a| a.as_bytes().starts_with(b"Bearer "));
     if bearer && path.starts_with("/model/") {
         return ("bedrock", bedrock::handle(&app.model, req).await);
+    }
+    // Agents that take tokens are called without AWS credentials.
+    if bearer && path.starts_with("/runtimes/") {
+        return ("agentcore", app.agents.handle(req, query, &Scope::new("", "us-east-1", "bedrock-agentcore")).await);
+    }
+    // A person signing in passes through these with their browser.
+    if req.method() == Method::GET && (path == "/identities/oauth2/authorize" || path.starts_with("/identities/oauth2/callback/")) {
+        return ("agentcore", app.agents.identity.browser(&path, &query).await);
     }
     // Links in SNS messages are opened without a signature.
     if scope.is_none() && query.iter().any(|(k, v)| k == "Action" && (v == "ConfirmSubscription" || v == "Unsubscribe")) {
@@ -328,7 +338,6 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     }
     let xray_port = daemon.as_ref().and_then(|d| d.local_addr().ok()).map_or(2000, |a| a.port());
     let containers = containers::Containers::new(&kv, model.in_container, listener.local_addr()?.port(), xray_port).map_err(|e| std::io::Error::other(e.message))?;
-    let agents = agentcore::AgentCore::new(kv.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
     // Another computer or container may need a different name for this address.
     let base = std::env::var("HOMECLOUD_URL").ok().filter(|u| !u.is_empty()).unwrap_or(format!("http://localhost:{}", listener.local_addr()?.port()));
     let sns = sns::Sns::new(kv.clone(), targets.clone(), model.in_container, base.clone());
@@ -337,6 +346,8 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let own = own::Own::new(&containers);
     let sfn = sfn::Sfn::new(kv.clone(), logs.clone(), xray.clone(), own.clone(), targets.clone(), s3.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let _ = targets.sfn.set(sfn.clone());
+    let uses = agentcore::Uses { kv: kv.clone(), containers: containers.clone(), own: own.clone(), model: model.clone(), sns: sns.clone(), lambda: lambda.clone(), secrets: secrets.clone(), base: base.clone() };
+    let agents = agentcore::AgentCore::new(uses).map_err(|e| std::io::Error::other(e.message))?;
     let api = api::Api::new(kv.clone(), lambda.clone(), xray.clone(), own.clone(), &containers, &base);
     let elb = elb::Elb::new(kv.clone(), &containers, &base).map_err(|e| std::io::Error::other(e.message))?;
     let _ = elb.lambda.set(lambda.clone());

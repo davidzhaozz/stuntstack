@@ -167,7 +167,7 @@ impl Run {
             }
             ("s3", _) => self.s3(action, &params).await,
             ("bedrock" | "bedrockruntime", _) => {
-                let path = format!("/model/{}/{}", url_encode(&need("ModelId")?), if action == "converse" { "converse" } else { "invoke" });
+                let path = format!("/model/{}/{}", crate::util::url_part(&need("ModelId")?), if action == "converse" { "converse" } else { "invoke" });
                 let body = match action { "converse" => { let mut p = params.clone(); p.as_object_mut().unwrap().shift_remove("ModelId"); recase(p, false) } _ => params["Body"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(params["Body"].clone()) };
                 let r = own.request("bedrock", region, account, "POST", &path, &[("content-type", "application/json".into())], body.to_string()).await.map_err(|e| Fail::new("States.TaskFailed", e))?;
                 let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();

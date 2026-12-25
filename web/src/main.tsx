@@ -16,14 +16,15 @@ import { Lambda } from './Lambda'
 import { Logs } from './Logs'
 import { Xray } from './Xray'
 import { Iam } from './Iam'
+import { Identity } from './Identity'
 import { Kms } from './Kms'
 import { Parameters, Secrets } from './Secrets'
+import { Memory } from './Memory'
 import { Models } from './Models'
 import { S3 } from './S3'
+import { Tools } from './Tools'
 import { Copy, Link, message } from './ui'
 import './style.css'
-
-const planned = ['AgentCore Memory, Gateway and Identity']
 
 function Connect() {
   const url = location.origin.replace('localhost', '127.0.0.1')
@@ -86,8 +87,10 @@ function App() {
         <Link to="kms" aria-current={current('kms')}>KMS</Link>
         <Link to="iam" aria-current={current('iam')}>IAM</Link>
         <Link to="bedrock" aria-current={current('bedrock')}>Bedrock</Link>
-        <Link to="agentcore" aria-current={current('agentcore')}>AgentCore</Link>
-        <details><summary>Not built yet</summary><ul>{planned.map(p => <li key={p}>{p}</li>)}</ul></details>
+        <Link to="agentcore" aria-current={current('agentcore')}>AgentCore Runtime</Link>
+        <Link to="memory" aria-current={current('memory')}>AgentCore Memory</Link>
+        <Link to="gateways" aria-current={current('gateways')}>AgentCore Gateway</Link>
+        <Link to="identity" aria-current={current('identity')}>AgentCore Identity</Link>
       </nav>
       <main>
         {error && <p className="error pad" role="alert">{error}</p>}
@@ -111,8 +114,11 @@ function App() {
         {page === 'sns' && <Sns name={arg} />}
         {page === 'events' && <Events name={arg} />}
         {page === 'agentcore' && <AgentCore id={arg} />}
+        {page === 'memory' && <Memory id={arg} />}
+        {page === 'gateways' && <Tools id={arg} />}
+        {page === 'identity' && <Identity />}
         {page === 'models' && settings && <Models settings={settings} onSaved={setSettings} />}
-        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs', 'xray', 'ecs', 'elb', 'states'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
+        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs', 'xray', 'ecs', 'elb', 'states', 'memory', 'gateways', 'identity'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
       </main>
     </>
   )

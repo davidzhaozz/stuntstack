@@ -10,14 +10,14 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Cannot copy | 237 | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | 28 | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and AgentCore Runtime, Memory, Gateway and Identity work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 
-- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime
+- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and AgentCore Runtime, Memory, Gateway and Identity
 - **Stage 4:** A local image registry (ECR)
 - **Stage 5:** EventBridge Scheduler and Pipes
-- **Stage 6:** The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser
+- **Stage 6:** The AgentCore tools: Code Interpreter and Browser
 - **Stage 7:** Databases, caches, sign-in, email, and CloudWatch metrics
 - **Stage 8:** Only when a project needs it
 
@@ -65,8 +65,8 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Elastic Load Balancing v2 | Built | Our own HTTP proxy | Application load balancers only |
 | Bedrock Runtime | Started | Ollama, or real Bedrock if chosen | Local models answer differently from Claude; images and guardrails are limited |
 | Bedrock | Started | Lists the models that are set up | No fine-tuning, provisioned capacity or evaluations |
-| Bedrock AgentCore | Started | Runtime works: your agent container, one per session. Stage 6: Memory, Identity, Code Interpreter, Browser | Containers isolate less than AWS's microVMs; long-term memory results differ; payments, evaluations and A/B tests are not covered |
-| Bedrock AgentCore Control | Started | Runtime and endpoints work. Stage 6: Memory, Gateway, Identity, tools | Policy, registry and payment features are not covered |
+| Bedrock AgentCore | Started | Runtime, Memory, Gateway and Identity work. Stage 6: Code Interpreter, Browser | Containers isolate less than AWS's microVMs; what memory learns depends on the local model; payments, evaluations and A/B tests are not covered |
+| Bedrock AgentCore Control | Started | Runtimes, endpoints, memories, gateways, targets, workload identities and credential providers work. Stage 6: tools | Policy, registry and payment features are not covered |
 | Application Auto Scaling | 4 | Settings are stored | Nothing scales by itself |
 | CloudWatch | 7 | Metrics and alarms | No anomaly detection; dashboards are stored only |
 | Cognito Identity Provider | 7 | Sign-up, sign-in and real tokens | Hosted login page, social login and advanced security are limited |

@@ -1,4 +1,10 @@
 //! Bedrock AgentCore Runtime: runs your agent's container, one per session.
+mod auth;
+mod gateway;
+pub mod identity;
+mod memory;
+mod openapi;
+
 use crate::{
     Scope,
     containers::Containers,
@@ -18,13 +24,14 @@ use std::{
 const SESSION: &str = "x-amzn-bedrock-agentcore-runtime-session-id";
 const PREFIX: &str = "x-amzn-bedrock-agentcore-runtime-";
 const KIND: &str = "agentcore-runtime";
+const TAGS: &str = "agentcore-tags";
 const MAX_PAYLOAD: usize = 100 << 20;
 /// AWS gives an agent two minutes to become ready.
 const START_LIMIT: Duration = Duration::from_secs(120);
 
 /// Settings that would change behaviour. Accepting them silently would mislead.
 const UNSUPPORTED: &[&str] = &[
-    "authorizerConfiguration", "capacityProviderConfiguration", "filesystemConfigurations", "hooksConfiguration", "allowedPorts",
+    "capacityProviderConfiguration", "filesystemConfigurations", "hooksConfiguration", "allowedPorts",
 ];
 
 struct Running {
@@ -61,6 +68,21 @@ pub struct AgentCore {
     containers: Arc<Containers>,
     http: reqwest::Client,
     sessions: Mutex<HashMap<Key, Arc<Session>>>,
+    pub memory: Arc<memory::Memory>,
+    pub gateway: Arc<gateway::Gateway>,
+    pub identity: Arc<identity::Identity>,
+}
+
+/// The other services that AgentCore builds on.
+pub struct Uses {
+    pub kv: Arc<Kv>,
+    pub containers: Arc<Containers>,
+    pub own: Arc<crate::own::Own>,
+    pub model: Arc<crate::model::Model>,
+    pub sns: Arc<crate::sns::Sns>,
+    pub lambda: Arc<crate::lambda::Lambda>,
+    pub secrets: Arc<crate::secrets::Secrets>,
+    pub base: String,
 }
 
 fn invalid(m: impl Into<String>) -> AwsError {
@@ -99,6 +121,9 @@ fn check_config(c: &Value) -> Result<()> {
     if let Some(k) = UNSUPPORTED.iter().find(|k| !c[**k].is_null()) {
         return Err(AwsError::not_implemented(format!("The AgentCore Runtime setting {k}")));
     }
+    if !c["authorizerConfiguration"].is_null() {
+        auth::check(&c["authorizerConfiguration"])?;
+    }
     if !c["agentRuntimeArtifact"]["codeConfiguration"].is_null() {
         return Err(AwsError::not_implemented("Deploying AgentCore code from S3 instead of a container image"));
     }
@@ -116,10 +141,13 @@ fn check_config(c: &Value) -> Result<()> {
 }
 
 impl AgentCore {
-    pub fn new(kv: Arc<Kv>, containers: Arc<Containers>) -> Result<Arc<AgentCore>> {
+    pub fn new(u: Uses) -> Result<Arc<AgentCore>> {
         let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).build()
             .map_err(|e| AwsError::new(500, "InternalServerException", e.to_string()))?;
-        Ok(Arc::new(AgentCore { kv, containers, http, sessions: Mutex::default() }))
+        let identity = identity::Identity::new(u.kv.clone(), u.secrets, u.containers.in_container, &u.base);
+        let memory = memory::Memory::new(u.kv.clone(), u.own.clone(), u.model.clone(), u.sns);
+        let gateway = gateway::Gateway::new(u.kv.clone(), u.own, u.lambda, u.model, identity.clone(), &u.containers, &u.base);
+        Ok(Arc::new(AgentCore { kv: u.kv, containers: u.containers, http, sessions: Mutex::default(), memory, gateway, identity }))
     }
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<Key, Arc<Session>>> {
@@ -128,6 +156,8 @@ impl AgentCore {
 
     /// Finishes interrupted work, then ends sessions that are idle or too old.
     pub async fn watch(self: Arc<Self>) {
+        tokio::spawn(self.memory.clone().watch());
+        self.gateway.resume();
         for r in self.kv.list(KIND).unwrap_or_default() {
             if matches!(r["status"].as_str(), Some("CREATING" | "UPDATING")) {
                 self.prepare(r["id"].as_str().unwrap_or("").into());
@@ -205,6 +235,17 @@ impl AgentCore {
             serde_json::from_slice(&payload).map_err(|_| invalid("The request body is not valid JSON"))?
         };
         match (parts.method.as_str(), s.as_slice()) {
+            (method, ["memories", ..]) => self.memory.route(method, &s, input, scope).await,
+            (method, ["gateways", ..]) => self.gateway.route(method, &s, input, &query, parts.headers.get("host").and_then(|h| h.to_str().ok()), scope).await,
+            ("POST", ["identities", op] | ["identities", "oauth2", op]) => self.identity.route(op, input, scope).await,
+            ("GET", ["tags", arn]) => Ok(reply(200, json!({"tags": self.kv.get(TAGS, arn)?.unwrap_or(json!({}))}))),
+            ("POST", ["tags", arn]) => tag(&self.kv, arn, &input["tags"]).map(|_| reply(204, json!({}))),
+            ("DELETE", ["tags", arn]) => {
+                let mut t = self.kv.get(TAGS, arn)?.unwrap_or(json!({}));
+                t.as_object_mut().unwrap().retain(|k, _| !query.iter().any(|(n, v)| n == "tagKeys" && v == k));
+                self.kv.put(TAGS, arn, &t)?;
+                Ok(reply(204, json!({})))
+            }
             ("PUT", ["runtimes"]) => self.create(input, scope),
             ("POST", ["runtimes"]) => {
                 let prefix = arn_prefix(scope);
@@ -229,6 +270,7 @@ impl AgentCore {
                 }
                 let r = self.find(id)?;
                 self.kv.delete(KIND, id)?;
+                self.kv.delete(TAGS, r["arn"].as_str().unwrap_or(""))?;
                 self.end_where(|k| k.0 == *id).await;
                 Ok(reply(202, json!({"status": "DELETING", "agentRuntimeId": r["id"]})))
             }
@@ -289,6 +331,7 @@ impl AgentCore {
         let name = input["agentRuntimeName"].as_str().filter(|n| valid_name(n))
             .ok_or_else(|| invalid("agentRuntimeName must start with a letter and contain only letters, numbers and underscores, up to 48"))?;
         check_config(&input)?;
+        let tags = input["tags"].clone();
         let prefix = arn_prefix(scope);
         if self.kv.list(KIND)?.iter().any(|r| r["name"] == name && r["arn"].as_str().unwrap_or("").starts_with(&prefix)) {
             return err(409, "ConflictException", format!("An agent runtime named {name} already exists"));
@@ -300,6 +343,7 @@ impl AgentCore {
             "versions": {"1": config_of(input)}, "endpoints": {"DEFAULT": {"createdAt": now, "lastUpdatedAt": now}}
         });
         self.kv.put(KIND, &id, &r)?;
+        tag(&self.kv, r["arn"].as_str().unwrap_or(""), &tags)?;
         self.prepare(id);
         Ok(reply(202, summary(&r, 1)))
     }
@@ -365,6 +409,23 @@ impl AgentCore {
             Some(v) => v.to_str().ok().filter(|s| (33..=256).contains(&s.len())).ok_or_else(|| invalid("runtimeSessionId must be between 33 and 256 characters"))?.to_string(),
             None => uuid::Uuid::new_v4().to_string(),
         };
+        // An agent takes either tokens or AWS credentials, never both.
+        let bearer = headers.get("authorization").is_some_and(|a| a.as_bytes().to_ascii_lowercase().starts_with(b"bearer "));
+        let caller = if config["authorizerConfiguration"].is_null() {
+            if bearer {
+                return err(403, "AccessDeniedException", "Authorization method mismatch. The agent is configured for a different authorization method than what was used in your request.");
+            }
+            None
+        } else {
+            match auth::allowed(&self.http, self.containers.in_container, &config["authorizerConfiguration"], headers).await {
+                Ok(c) => Some(c),
+                Err((_, why)) if bearer => return err(401, "UnauthorizedException", format!("The token was refused: {why}")),
+                Err(_) => return err(403, "AccessDeniedException", "Authorization method mismatch. The agent is configured for a different authorization method than what was used in your request."),
+            }
+        };
+        let user = headers.get("x-amzn-bedrock-agentcore-runtime-user-id").and_then(|v| v.to_str().ok()).map(|u| format!("id:{u}"));
+        let person = caller.as_ref().map(|c| identity::person_of(&c.1)).or(user);
+        let pass = self.identity.token_for(r["id"].as_str().unwrap_or(""), person.as_deref(), caller.as_ref().map(|c| c.0.as_str()));
         let (session, guard) = self.session(&r, version, &session_id, config);
         let p = protocol(config);
         let base = {
@@ -389,12 +450,12 @@ impl AgentCore {
             running.as_ref().unwrap().base.clone()
         };
 
-        let mut req = self.http.post(format!("{base}{}", p.path)).timeout(Duration::from_secs(3600)).header(SESSION, &session_id);
+        let mut req = self.http.post(format!("{base}{}", p.path)).timeout(Duration::from_secs(3600)).header(SESSION, &session_id).header("WorkloadAccessToken", pass);
         let allowed: Vec<String> = config["requestHeaderConfiguration"]["requestHeaderAllowlist"].as_array().into_iter().flatten()
             .filter_map(|h| h.as_str().map(str::to_ascii_lowercase)).collect();
         for (k, v) in headers {
             let name = k.as_str();
-            let known = matches!(name, "content-type" | "accept" | "mcp-session-id" | "mcp-protocol-version" | "mcp-method" | "mcp-name" | "x-amzn-trace-id" | "traceparent" | "tracestate" | "baggage")
+            let known = matches!(name, "content-type" | "accept" | "mcp-session-id" | "mcp-protocol-version" | "mcp-method" | "mcp-name" | "x-amzn-trace-id" | "traceparent" | "tracestate" | "baggage" | "oauth2callbackurl")
                 || (name.starts_with(PREFIX) && name != SESSION)
                 // The emulator's own signature is never passed on, as on AWS.
                 || (allowed.iter().any(|a| a == name) && !v.as_bytes().starts_with(b"AWS4-"));
@@ -472,7 +533,12 @@ impl AgentCore {
         if network.is_none() {
             host["PortBindings"] = json!({&exposed: [{"HostIp": "127.0.0.1", "HostPort": ""}]});
         }
-        env.insert("AWS_ENDPOINT_URL".into(), format!("http://{}:{}", link.host, self.containers.port));
+        let here = format!("http://{}:{}", link.host, self.containers.port);
+        // Older versions of AWS's Python package for agents ignore the first. In newer ones, the few
+        // functions that only work with AWS itself stop with an error instead of contacting it.
+        for k in ["AWS_ENDPOINT_URL", "BEDROCK_AGENTCORE_DP_ENDPOINT", "BEDROCK_AGENTCORE_CP_ENDPOINT"] {
+            env.insert(k.into(), here.clone());
+        }
         for (k, v) in config["environmentVariables"].as_object().into_iter().flatten() {
             env.insert(k.clone(), link.local(v.as_str().unwrap_or("")));
         }
@@ -614,6 +680,24 @@ fn endpoint(r: &Value, name: &str) -> Value {
         v["description"] = json!(d);
     }
     v
+}
+
+fn tag(kv: &Kv, arn: &str, tags: &Value) -> Result<()> {
+    let Some(new) = tags.as_object().filter(|t| !t.is_empty()) else { return Ok(()) };
+    let mut all = kv.get(TAGS, arn)?.unwrap_or(json!({}));
+    all.as_object_mut().unwrap().extend(new.clone());
+    kv.put(TAGS, arn, &all)
+}
+
+/// Part of a list, where the request says how much and from where.
+fn more(name: &str, all: Vec<Value>, input: &Value, usual: usize) -> Result<Response<Body>> {
+    let start: usize = match input["nextToken"].as_str() { Some(t) => t.parse().map_err(|_| invalid("nextToken is not valid"))?, None => 0 };
+    let max = input["maxResults"].as_u64().map_or(usual, |n| n as usize).clamp(1, 1000);
+    let mut out = json!({name: all.iter().skip(start).take(max).collect::<Vec<_>>()});
+    if start + max < all.len() {
+        out["nextToken"] = json!((start + max).to_string());
+    }
+    Ok(reply(200, out))
 }
 
 fn page(name: &str, items: Vec<Value>, query: &[(String, String)]) -> Result<Response<Body>> {

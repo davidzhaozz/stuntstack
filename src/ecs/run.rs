@@ -296,6 +296,8 @@ impl Ecs {
         let base = format!("http://{}:{}", link.host, self.containers.port);
         let mut env = BTreeMap::from([
             ("AWS_ENDPOINT_URL".to_string(), base.clone()),
+            ("BEDROCK_AGENTCORE_DP_ENDPOINT".into(), base.clone()),
+            ("BEDROCK_AGENTCORE_CP_ENDPOINT".into(), base.clone()),
             ("AWS_REGION".into(), region.into()),
             ("AWS_DEFAULT_REGION".into(), region.into()),
             ("AWS_ACCESS_KEY_ID".into(), text(&keys, "AccessKeyId").into()),

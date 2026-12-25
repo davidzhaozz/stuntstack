@@ -47,10 +47,13 @@ Current AWS SDKs read these, so code needs no changes.
 | IAM | Users, groups, roles, policies and their versions, access keys, instance profiles. Permissions are not enforced |
 | STS | `AssumeRole`, also with a web identity, `GetSessionToken`, `GetCallerIdentity` |
 | Bedrock | `Converse`, `ConverseStream` and tools for any model ID; `InvokeModel` in Anthropic's format; listing models. Answered by Ollama, or by real Bedrock if you choose it |
-| AgentCore Runtime | Create, update, version, invoke, stream and stop agents. Runs your container image, one container per session, with HTTP, MCP, A2A and AG-UI ports |
+| AgentCore Runtime | Create, update, version, invoke, stream and stop agents. Runs your container image, one container per session, with HTTP, MCP, A2A and AG-UI ports. Callers use AWS credentials, or tokens from your sign-in provider |
+| AgentCore Memory | Events, branches, sessions and metadata filters; facts, preferences, summaries and episodes that your chosen model learns from conversations; your own prompts, or your own code through S3 and SNS; records and search |
+| AgentCore Gateway | An MCP server whose tools are Lambda functions, OpenAPI descriptions, REST APIs in API Gateway, other MCP servers, or AgentCore agents. Tool search, interceptors, tokens or AWS credentials for callers, and API keys or OAuth for targets |
+| AgentCore Identity | Workload identities, API keys and OAuth providers. Tokens for the agent itself, for a user who signs in with a browser, and in exchange for a user's token. Secrets are kept in the local Secrets Manager |
 | Everything else | Answers `NotImplemented` |
 
-Planned next: the rest of AgentCore.
+Planned next: a local image registry, EventBridge Scheduler and Pipes, and the Code Interpreter and Browser tools of AgentCore. [COVERAGE.md](COVERAGE.md) has the whole list.
 
 ### Differences from AWS
 
@@ -75,12 +78,16 @@ Planned next: the rest of AgentCore.
 - Local models are weaker than the ones in Bedrock. Small ones sometimes skip a tool and make up its result, so test prompts on real Bedrock before relying on them.
 - Bedrock embeddings, guardrails, token counting and other providers' `InvokeModel` formats are not implemented with Ollama.
 - AgentCore agents run as ordinary containers, not in AWS's isolated micro virtual machines. IAM roles are accepted but not applied.
-- AgentCore code uploads from S3, JWT sign-in, WebSockets and file systems are not implemented. They are refused, not ignored.
+- AgentCore Runtime code uploads from S3, WebSockets and file systems are not implemented. They are refused, not ignored.
+- AgentCore Memory learns with the model you chose on the Models page, so what it learns depends on that model and differs from AWS. It starts about two seconds after the last message; AWS takes a minute or so. If the model fails, the memory's page says why and lets you try again. Search compares meanings if Ollama has an embedding model, such as `nomic-embed-text`; otherwise it compares words. Record schemas, streaming of records and your own encryption key are refused.
+- AgentCore Gateway: all listed MCP versions work, but only for tools, not for prompts or resources. Smithy models, connectors, model targets, policy engines, private endpoints and rate limits are refused. The body fields of an OpenAPI operation become arguments of the tool next to its parameters. Without `exceptionLevel` set to `DEBUG`, callers see only a general error, as on AWS; the reason is in the emulator's log and in the web interface.
+- AgentCore Identity: a workload access token is not signed. Certificates and private keys instead of a client secret are refused.
 
 ### What it can reach
 
 - **Docker:** it starts your functions, tasks and agents through Docker's control socket. Anything with that access can control the whole computer, so only run images you trust.
 - **AWS:** nothing goes to AWS unless you choose Bedrock in the installer. Then your `~/.aws` folder is shared with it, read-only, and only model calls are sent. Functions, tasks and agents never receive your real credentials.
+- **Other services:** gateways call the web APIs and MCP servers you add, and Identity contacts the sign-in providers you add, such as Google or GitHub. Addresses on AWS are refused, except those of AgentCore, which mean the emulator itself.
 
 ## Functions and containers
 
@@ -93,6 +100,9 @@ Code in Lambda, ECS and AgentCore gets `AWS_ENDPOINT_URL` set, so its AWS SDK fi
 - Load balancers get names such as `http://web-1a2b3c4d.elb.us-east-1.localhost:4566`, or use `http://127.0.0.1:4566/_elb/web/`. With several listeners, HTTPS comes first; `/_elb/web:8080/` picks one by its port.
 - `StartSyncExecution` and `TestState` put `sync-` in front of the host name, which `127.0.0.1` cannot have. In containers this just works. On your computer, turn it off in the client: `Config(inject_host_prefix=False)` in Python, `disableHostPrefix: true` in TypeScript. Or use `http://aws.localhost:4566` as the endpoint, if your system resolves such names (macOS does).
 - APIs and function URLs get addresses such as `http://abc123.execute-api.us-east-1.localhost:4566`. Browsers open these. Where the name does not resolve, use `http://127.0.0.1:4566/_api/abc123/` or `/_url/abc123/`.
+
+- A gateway's address is `http://127.0.0.1:4566/_gateway/<id>/mcp`. Read it from `gatewayUrl`, which has the right host name inside containers too.
+- OAuth sign-ins come back to `http://localhost:4566/identities/oauth2/callback/...`. Register the provider's `callbackUrl` with your sign-in service. After `CompleteResourceTokenAuth`, the agent gets the token, as on AWS.
 
 ## Example
 

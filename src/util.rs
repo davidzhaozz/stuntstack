@@ -63,6 +63,11 @@ pub fn parse_form(s: &str) -> Option<Vec<(String, String)>> {
         .collect()
 }
 
+/// Encodes one part of a path, where a slash is not a separator.
+pub fn url_part(s: &str) -> String {
+    url_encode(s).replace('/', "%2F")
+}
+
 /// Makes an address usable from here. Inside Docker, "localhost" means the computer running it.
 pub fn reach(url: &str, in_container: bool) -> std::result::Result<reqwest::Url, String> {
     let mut u = reqwest::Url::parse(url.trim()).map_err(|_| format!("{url} is not a valid address"))?;

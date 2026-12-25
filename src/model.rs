@@ -236,6 +236,32 @@ impl Model {
         run.await.unwrap_or_else(|e: String| json!({"ok": false, "error": e}))
     }
 
+    /// The installed model that turns text into numbers, if Ollama is in use and has one.
+    pub async fn embedder(&self) -> Option<String> {
+        let s = self.settings();
+        if s.provider != Provider::Ollama {
+            return None;
+        }
+        let tags = self.get(&reachable(&s.ollama_url, self.in_container).ok()?, "api/tags").await.ok()?;
+        tags["models"].as_array()?.iter().filter_map(|m| m["name"].as_str()).find(|n| n.contains("embed") || n.contains("bge-") || n.contains("minilm")).map(String::from)
+    }
+    /// How alike a query and each text are, by meaning where that is possible and by words otherwise.
+    pub async fn alike(&self, query: &str, texts: &[String]) -> Vec<f64> {
+        let mut all = vec![query.to_string()];
+        all.extend_from_slice(texts);
+        if !texts.is_empty() && let Some(name) = self.embedder().await && let Some(v) = self.embed(&name, &all).await {
+            return v[1..].iter().map(|x| crate::similar::cosine(&v[0], x)).collect();
+        }
+        crate::similar::scores(query, texts)
+    }
+    pub async fn embed(&self, model: &str, texts: &[String]) -> Option<Vec<Vec<f64>>> {
+        let base = reachable(&self.settings().ollama_url, self.in_container).ok()?;
+        let r = self.http.post(base.join("api/embed").ok()?).json(&json!({"model": model, "input": texts})).timeout(Duration::from_secs(60)).send().await.ok()?;
+        let v: Value = r.json().await.ok()?;
+        let all: Vec<Vec<f64>> = v["embeddings"].as_array()?.iter().map(|e| e.as_array().into_iter().flatten().filter_map(Value::as_f64).collect()).collect();
+        (all.len() == texts.len()).then_some(all)
+    }
+
     /// Asks a model to use a tool, since agents cannot work without that.
     pub async fn test(&self, url: &str, model: &str) -> Value {
         let started = Instant::now();

@@ -488,3 +488,67 @@ export const redrive = (executionArn: string) => states('RedriveExecution', { ex
 export const listChildren = async (mapRunArn: string): Promise<Execution[]> => (await states('ListExecutions', { mapRunArn })).executions
 export const listExecutions = (machine: string) => local<Execution[]>('states/executions', 'POST', { machine })
 export const getExecution = (execution: string) => local<ExecutionDetail>('states/execution', 'POST', { execution })
+
+export type Strategy = { strategyId: string; name: string; type: string; namespaces: string[]; status: string }
+export type Memory = { id: string; arn: string; status: string; createdAt: number }
+export type MemoryDetail = Memory & { name: string; description?: string; eventExpiryDuration: number; strategies: Strategy[] }
+export type MemoryRecord = { memoryRecordId: string; content: { text: string }; namespaces: string[]; memoryStrategyId: string; createdAt: number; score?: number }
+export type MemoryEvent = { eventId: string; eventTimestamp: number; branch?: { name: string }; payload: { conversational?: { role: string; content: { text: string } }; blob?: unknown }[] }
+export type MemoryState = { records: MemoryRecord[]; waiting: { actor: string; session: string }[]; jobs: { jobID: string; failureReason?: string; strategyId: string; sessionId: string; actorId: string }[] }
+const part = encodeURIComponent
+const core = async (method: string, path: string, body?: unknown) => { const t = await (await agentcore(method, path, body)).text(); return t ? JSON.parse(t) : {} }
+export const listMemories = () => everything<Memory>(nextToken => core('POST', '/memories/', { nextToken, maxResults: 100 }), 'memories', 'nextToken')
+export const getMemory = async (id: string): Promise<MemoryDetail> => (await core('GET', `/memories/${id}/details`)).memory
+export const createMemory = async (name: string, days: number, kinds: string[]): Promise<string> =>
+  (await core('POST', '/memories/create', { name, eventExpiryDuration: days, memoryStrategies: kinds.map(k => ({ [k]: { name: k.replace('MemoryStrategy', '') } })) })).memory.id
+export const deleteMemory = (id: string) => core('DELETE', `/memories/${id}/delete`)
+export const memoryState = (id: string) => local<MemoryState>('agentcore/memory', 'POST', { id })
+export const listActors = (id: string) => everything<{ actorId: string }>(nextToken => core('POST', `/memories/${id}/actors`, { nextToken, maxResults: 100 }), 'actorSummaries', 'nextToken')
+export const listTalks = (id: string, actor: string) => everything<{ sessionId: string; actorId: string; createdAt: number }>(nextToken => core('POST', `/memories/${id}/actor/${part(actor)}/sessions`, { nextToken, maxResults: 100 }), 'sessionSummaries', 'nextToken')
+export const listTalk = async (id: string, actor: string, session: string): Promise<MemoryEvent[]> => (await core('POST', `/memories/${id}/actor/${part(actor)}/sessions/${part(session)}`, { maxResults: 100 })).events.reverse()
+export const addMessage = (id: string, actorId: string, sessionId: string, role: string, text: string) =>
+  core('POST', `/memories/${id}/events`, { actorId, sessionId, eventTimestamp: Date.now() / 1000, payload: [{ conversational: { role, content: { text } } }] })
+export const searchMemory = async (id: string, searchQuery: string): Promise<MemoryRecord[]> => (await core('POST', `/memories/${id}/retrieve`, { namespacePath: '/', searchCriteria: { searchQuery, topK: 20 } })).memoryRecordSummaries
+export const deleteRecord = (id: string, record: string) => core('DELETE', `/memories/${id}/memoryRecords/${record}`)
+export const retryJob = (id: string, jobId: string) => core('POST', `/memories/${id}/extractionJobs/start`, { extractionJob: { jobId } })
+
+export type ToolGateway = { gatewayId: string; name: string; status: string; authorizerType: string }
+export type Tool = { name: string; description: string; inputSchema: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } }
+export type ToolTarget = { targetId: string; name: string; kind: string; status: string; statusReasons?: string[]; tools: Tool[] }
+export type ToolCall = { id: string; gateway: string; target: string | null; tool: string | null; at: string; error: string | null }
+export const listGateways = () => everything<ToolGateway>(async next => core('GET', `/gateways/?maxResults=100${next ? `&nextToken=${next}` : ''}`), 'items', 'nextToken')
+export const createGateway = async (name: string): Promise<string> => (await core('POST', '/gateways/', { name, protocolType: 'MCP', authorizerType: 'NONE', roleArn: 'arn:aws:iam::000000000000:role/local', exceptionLevel: 'DEBUG', protocolConfiguration: { mcp: { searchType: 'SEMANTIC' } } })).gatewayId
+export async function deleteGateway(id: string) {
+  for (const t of await gatewayTargets(id)) await deleteTarget(id, t.targetId)
+  await core('DELETE', `/gateways/${id}/`)
+}
+export const gatewayTargets = (id: string) => local<ToolTarget[]>('agentcore/gateway', 'POST', { id })
+export const addTarget = (id: string, name: string, mcp: Record<string, unknown>) => core('POST', `/gateways/${id}/targets/`, { name, targetConfiguration: { mcp }, ...(mcp.lambda ? { credentialProviderConfigurations: [{ credentialProviderType: 'GATEWAY_IAM_ROLE' }] } : {}) })
+export const deleteTarget = (id: string, target: string) => core('DELETE', `/gateways/${id}/targets/${target}/`)
+export const syncTarget = (id: string, target: string) => core('PUT', `/gateways/${id}/synchronizeTargets`, { targetIdList: [target] })
+export const listToolCalls = () => local<ToolCall[]>('agentcore/calls')
+export async function callTool(gateway: string, name: string, args: unknown, token: string): Promise<{ failed: boolean; text: string }> {
+  const authorization = token ? `Bearer ${token}` : 'AWS4-HMAC-SHA256 Credential=console/20260101/us-east-1/bedrock-agentcore/aws4_request, SignedHeaders=host, Signature=0'
+  const r = await fetch(`/_gateway/${gateway}/mcp`, { method: 'POST', headers: { authorization, 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+  const v = await r.json()
+  if (v.error || !v.result) return { failed: true, text: v.error?.message ?? v.message }
+  return { failed: !!v.result.isError, text: v.result.content.map((c: { text?: string }) => c.text ?? JSON.stringify(c)).join('\n') }
+}
+
+export type Provider = { name: string; credentialProviderArn: string; credentialProviderVendor?: string; callbackUrl?: string; lastUpdatedTime: number }
+export type Workload = { name: string; workloadIdentityArn: string; allowedResourceOauth2ReturnUrls: string[] }
+export type Grant = { key: string; provider: string; workload: string; user: string | null; scopes: string; expires: number | null }
+const identity = (op: string, body: unknown = {}) => core('POST', `/identities/${op}`, body)
+export async function listProviders(): Promise<Provider[]> {
+  const get = (op: string) => everything<Provider>(nextToken => identity(op, { nextToken, maxResults: 20 }), 'credentialProviders', 'nextToken')
+  const [keys, oauth] = await Promise.all([get('ListApiKeyCredentialProviders'), get('ListOauth2CredentialProviders')])
+  return [...keys, ...await Promise.all(oauth.map(async p => ({ ...p, ...await identity('GetOauth2CredentialProvider', { name: p.name }) })))]
+}
+export const listWorkloads = async (): Promise<Workload[]> => Promise.all((await everything<Workload>(nextToken => identity('ListWorkloadIdentities', { nextToken, maxResults: 20 }), 'workloadIdentities', 'nextToken')).map(w => identity('GetWorkloadIdentity', { name: w.name })))
+export const listGrants = () => local<Grant[]>('agentcore/grants')
+export const revoke = (id: string) => local<unknown>('agentcore/revoke', 'POST', { id })
+export const createKeyProvider = (name: string, apiKey: string) => identity('CreateApiKeyCredentialProvider', { name, apiKey })
+export const createOauthProvider = (name: string, discoveryUrl: string, clientId: string, clientSecret: string) =>
+  identity('CreateOauth2CredentialProvider', { name, credentialProviderVendor: 'CustomOauth2', oauth2ProviderConfigInput: { customOauth2ProviderConfig: { oauthDiscovery: { discoveryUrl }, clientId, clientSecret } } })
+export const deleteProvider = (p: Provider) => identity(p.credentialProviderVendor ? 'DeleteOauth2CredentialProvider' : 'DeleteApiKeyCredentialProvider', { name: p.name })
+export const saveReturnUrls = (name: string, allowedResourceOauth2ReturnUrls: string[]) => identity('UpdateWorkloadIdentity', { name, allowedResourceOauth2ReturnUrls })

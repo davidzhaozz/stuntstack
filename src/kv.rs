@@ -29,6 +29,18 @@ impl Kv {
         self.db().execute("DELETE FROM records WHERE kind=? AND id=?", [kind, id])?;
         Ok(())
     }
+    /// Forgets everything of one kind.
+    pub fn clear(&self, kind: &str) -> Result<()> {
+        self.db().execute("DELETE FROM records WHERE kind=?", [kind])?;
+        Ok(())
+    }
+    /// Those whose ID begins with `prefix`, in order.
+    pub fn under(&self, kind: &str, prefix: &str) -> Result<Vec<Value>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT body FROM records WHERE kind=?1 AND id>=?2 AND substr(id,1,length(?2))=?2 ORDER BY id")?;
+        let rows = q.query_map([kind, prefix], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.iter().filter_map(|t| serde_json::from_str(t).ok()).collect())
+    }
     pub fn list(&self, kind: &str) -> Result<Vec<Value>> {
         let db = self.db();
         let mut q = db.prepare("SELECT body FROM records WHERE kind=? ORDER BY id")?;

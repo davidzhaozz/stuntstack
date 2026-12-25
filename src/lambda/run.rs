@@ -443,6 +443,8 @@ impl Lambda {
         let mut env = std::collections::BTreeMap::from([
             ("AWS_LAMBDA_RUNTIME_API".to_string(), format!("{}:{port}", link.host)),
             ("AWS_ENDPOINT_URL".into(), format!("http://{}:{}", link.host, self.containers.port)),
+            ("BEDROCK_AGENTCORE_DP_ENDPOINT".into(), format!("http://{}:{}", link.host, self.containers.port)),
+            ("BEDROCK_AGENTCORE_CP_ENDPOINT".into(), format!("http://{}:{}", link.host, self.containers.port)),
             ("AWS_REGION".into(), region.into()),
             ("AWS_DEFAULT_REGION".into(), region.into()),
             ("AWS_ACCESS_KEY_ID".into(), keys["AccessKeyId"].as_str().unwrap_or("").into()),

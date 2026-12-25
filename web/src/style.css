@@ -38,9 +38,6 @@ input:not([type=checkbox], [type=radio]), select { padding: 7px 10px; width: 100
 .where strong, .where span { display: block; }
 .where span { font-size: 13px; line-height: 1.4; }
 .side .where.cloud { background: var(--amber); border-color: var(--amber); color: #2b2000; }
-.side details { margin-top: 16px; color: #a9c3c8; font-size: 14px; }
-.side summary { cursor: pointer; padding: 4px 10px; }
-.side li { padding: 2px 10px 2px 24px; }
 
 main { overflow: auto; min-width: 0; }
 .page { max-width: 720px; padding: 36px 40px 60px; display: grid; gap: 20px; }
@@ -113,7 +110,6 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 700px) {
   #root { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; }
   .page { padding: 24px 16px; }
-  .side details { display: none; }
   .objects { grid-template: auto / 1fr; }
   .objects > header, .objects > .error, .objects > .status, .scroll, aside { grid-row: auto; grid-column: 1; width: auto; }
   aside { border-left: 0; border-top: 1px solid var(--line); }

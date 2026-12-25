@@ -368,7 +368,7 @@ step "Ready"
 say "Web interface:  $base/_console/"
 say "Your code:      export AWS_ENDPOINT_URL=$base AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test"
 [ -z "$addons" ] || say "Add-ons:        $addons (addresses are on the Add-ons page)"
-say "Working today:  S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock models and AgentCore Runtime. Other services answer 'NotImplemented' until they are built."
+say "Working today:  S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock models, and AgentCore Runtime, Memory, Gateway and Identity. Other services answer 'NotImplemented' until they are built."
 if [ -n "$open_page" ]; then
   if [ "$os" = Darwin ]; then open "$base/_console/"; elif have xdg-open; then xdg-open "$base/_console/" >/dev/null 2>&1 || true; fi
 fi

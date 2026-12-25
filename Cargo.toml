@@ -29,6 +29,7 @@ roxmltree = "0.21"
 rusqlite = { version = "0.40", features = ["bundled"] }
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.11"
 sha2 = "0.11"

@@ -98,6 +98,20 @@ pub async fn handle(app: &App, req: Request<Body>) -> Response<Body> {
                 Err(e) => bad(e),
             }
         }
+        (Method::GET, "agentcore/calls") => reply(200, agents.gateway.recent.list()),
+        (Method::GET, "agentcore/grants") => match agents.identity.grants() {
+            Ok(v) => reply(200, v),
+            Err(e) => bad(e.message),
+        },
+        (Method::POST, "agentcore/memory" | "agentcore/gateway" | "agentcore/revoke") => {
+            let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let id = v["id"].as_str().unwrap_or("");
+            let r = match api { "agentcore/memory" => agents.memory.overview(id), "agentcore/gateway" => agents.gateway.overview(id), _ => agents.identity.revoke(id).map(|_| json!({})) };
+            match r {
+                Ok(v) => reply(200, v),
+                Err(e) => bad(e.message),
+            }
+        }
         (Method::POST, "ecs/output") => {
             let v: Value = serde_json::from_slice(&body).unwrap_or_default();
             match app.ecs.output(v["task"].as_str().unwrap_or(""), v["container"].as_str().unwrap_or("")).await {

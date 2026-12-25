@@ -42,8 +42,8 @@ CLOSE = {
 PARTIAL = {
     "bedrock-runtime": ("Started", "Ollama, or real Bedrock if chosen", "Local models answer differently from Claude; images and guardrails are limited"),
     "bedrock": ("Started", "Lists the models that are set up", "No fine-tuning, provisioned capacity or evaluations"),
-    "bedrock-agentcore": ("Started", "Runtime works: your agent container, one per session. Stage 6: Memory, Identity, Code Interpreter, Browser", "Containers isolate less than AWS's microVMs; long-term memory results differ; payments, evaluations and A/B tests are not covered"),
-    "bedrock-agentcore-control": ("Started", "Runtime and endpoints work. Stage 6: Memory, Gateway, Identity, tools", "Policy, registry and payment features are not covered"),
+    "bedrock-agentcore": ("Started", "Runtime, Memory, Gateway and Identity work. Stage 6: Code Interpreter, Browser", "Containers isolate less than AWS's microVMs; what memory learns depends on the local model; payments, evaluations and A/B tests are not covered"),
+    "bedrock-agentcore-control": ("Started", "Runtimes, endpoints, memories, gateways, targets, workload identities and credential providers work. Stage 6: tools", "Policy, registry and payment features are not covered"),
     "iam": ("Built", "Users, roles and policies are stored", "Permissions are not enforced at first; an optional check for common policies could follow"),
     "cloudwatch": (7, "Metrics and alarms", "No anomaly detection; dashboards are stored only"),
     "elbv2": ("Built", "Our own HTTP proxy", "Application load balancers only"),
@@ -118,10 +118,10 @@ CANNOT = {
         "ds ds-data pca-connector-ad pca-connector-scep",
 }
 STAGES = [
-    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime"),
+    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and AgentCore Runtime, Memory, Gateway and Identity"),
     (4, "A local image registry (ECR)"),
     (5, "EventBridge Scheduler and Pipes"),
-    (6, "The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser"),
+    (6, "The AgentCore tools: Code Interpreter and Browser"),
     (7, "Databases, caches, sign-in, email, and CloudWatch metrics"),
     (8, "Only when a project needs it"),
 ]
@@ -165,7 +165,7 @@ This sorts all {total} services in the AWS SDK (botocore {botocore.__version__},
 | Cannot copy | {len(cannot)} | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | {len(unsorted)} | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and AgentCore Runtime, Memory, Gateway and Identity work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 
