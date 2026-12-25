@@ -1,0 +1,122 @@
+name: homecloud
+services:
+  homecloud:
+    build: .
+    image: homecloud:local
+    restart: unless-stopped
+    init: true
+    # Credentials are not checked, so this must stay on 127.0.0.1.
+    ports: ["127.0.0.1:${HOMECLOUD_PORT:-4566}:4566"]
+    command: ["--seed", "/seed/${HOMECLOUD_SEED:-seed.json}"]
+    environment:
+      # The address used in links, such as the ones that confirm SNS subscriptions.
+      HOMECLOUD_URL: ${HOMECLOUD_URL:-http://localhost:${HOMECLOUD_PORT:-4566}}
+      HOMECLOUD_KAFKA_PORT:
+      HOMECLOUD_OPENSEARCH_PORT:
+      HOMECLOUD_POSTGRES_PORT:
+      HOMECLOUD_MYSQL_PORT:
+      HOMECLOUD_VALKEY_PORT:
+      HOMECLOUD_RABBITMQ_PORT:
+    volumes:
+      - data:/data
+      # Lets it start your agents as containers. This gives it full control of Docker.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${HOMECLOUD_SEED_DIR:-./seed}:/seed:ro
+
+  # Optional add-ons. install.sh turns them on by listing them in COMPOSE_PROFILES.
+  # They have fixed test passwords or none, so they too must stay on 127.0.0.1.
+  kafka:
+    profiles: [kafka]
+    image: apache/kafka:4.2.2
+    restart: unless-stopped
+    ports: ["127.0.0.1:${HOMECLOUD_KAFKA_PORT:-19092}:19092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INSIDE://:9092,CONTROLLER://:9093,HOST://:19092
+      # Containers and programs on your computer reach the broker by different names.
+      KAFKA_ADVERTISED_LISTENERS: INSIDE://kafka:9092,HOST://127.0.0.1:${HOMECLOUD_KAFKA_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INSIDE:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INSIDE
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes: [kafka:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      start_period: 60s
+      retries: 5
+
+  opensearch:
+    profiles: [opensearch]
+    image: opensearchproject/opensearch:2.19.9
+    restart: unless-stopped
+    ports: ["127.0.0.1:${HOMECLOUD_OPENSEARCH_PORT:-19200}:9200"]
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [opensearch:/usr/share/opensearch/data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs localhost:9200/_cluster/health >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 10
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:${HOMECLOUD_POSTGRES_PORT:-15432}:5432"]
+    environment: { POSTGRES_USER: test, POSTGRES_PASSWORD: test, POSTGRES_DB: app }
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test", "-d", "app"], interval: 3s, retries: 20 }
+
+  mysql:
+    profiles: [mysql]
+    image: mysql:8.4
+    restart: unless-stopped
+    ports: ["127.0.0.1:${HOMECLOUD_MYSQL_PORT:-13306}:3306"]
+    environment: { MYSQL_USER: test, MYSQL_PASSWORD: test, MYSQL_ROOT_PASSWORD: test, MYSQL_DATABASE: app }
+    volumes: [mysql:/var/lib/mysql]
+    healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-utest", "-ptest"], interval: 3s, start_period: 60s, retries: 20 }
+
+  valkey:
+    profiles: [valkey]
+    image: valkey/valkey:8.1-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:${HOMECLOUD_VALKEY_PORT:-16379}:6379"]
+    volumes: [valkey:/data]
+    healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 3s, retries: 20 }
+
+  rabbitmq:
+    profiles: [rabbitmq]
+    image: rabbitmq:4.3-management-alpine
+    restart: unless-stopped
+    # RabbitMQ names its data after the host, so the name has to stay the same.
+    hostname: rabbitmq
+    ports:
+      - "127.0.0.1:${HOMECLOUD_RABBITMQ_PORT:-25672}:5672"
+      - "127.0.0.1:${HOMECLOUD_RABBITMQ_UI_PORT:-25673}:15672"
+    environment: { RABBITMQ_DEFAULT_USER: test, RABBITMQ_DEFAULT_PASS: test }
+    volumes: [rabbitmq:/var/lib/rabbitmq]
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"], interval: 10s, timeout: 15s, start_period: 60s, retries: 6 }
+
+volumes:
+  data:
+  kafka:
+  opensearch:
+  postgres:
+  mysql:
+  valkey:
+  rabbitmq:

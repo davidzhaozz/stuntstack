@@ -1,0 +1,63 @@
+{
+  "s3": {
+    "buckets": [
+      {
+        "name": "my-app-uploads",
+        "versioning": false,
+        "objects": [
+          {
+            "key": "welcome.txt",
+            "body": "Hello from your local S3",
+            "content_type": "text/plain"
+          }
+        ]
+      }
+    ]
+  },
+  "sqs": {
+    "queues": [
+      {
+        "name": "my-app-jobs-dlq"
+      },
+      {
+        "name": "my-app-jobs",
+        "attributes": {
+          "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:000000000000:my-app-jobs-dlq\",\"maxReceiveCount\":\"3\"}"
+        }
+      }
+    ]
+  },
+  "dynamodb": {
+    "tables": [
+      {
+        "TableName": "my-app-users",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "id",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "id",
+            "KeyType": "HASH"
+          }
+        ],
+        "Items": [
+          {
+            "id": {
+              "S": "user-1"
+            },
+            "email": {
+              "S": "ann@example.com"
+            },
+            "visits": {
+              "N": "3"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

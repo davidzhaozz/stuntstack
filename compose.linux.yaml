@@ -1,0 +1,4 @@
+# Docker Desktop and Colima provide this name themselves; plain Linux does not.
+services:
+  homecloud:
+    extra_hosts: ["host.docker.internal:host-gateway"]

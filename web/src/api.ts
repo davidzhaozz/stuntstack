@@ -1,0 +1,243 @@
+// The console uses the same S3 API your applications do, so both always agree.
+
+export type Settings = {
+  provider: 'ollama' | 'bedrock'
+  ollama_url: string
+  ollama_model: string | null
+  model_map: Record<string, string>
+  ollama_context: number
+  aws_profile: string | null
+  aws_region: string | null
+}
+export type Check = { ok: true; version: string; models: { name: string; size: number }[] } | { ok: false; error: string }
+export type ToolTest = { ok: boolean; tool_call?: boolean; error?: string; ms: number }
+
+async function local<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const r = await fetch(`/_console/api/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) })
+  const v = await r.json()
+  if (!r.ok) throw new Error(v.error)
+  return v
+}
+export const getSettings = () => local<Settings>('model')
+export const saveSettings = (s: Settings) => local<Settings>('model', 'PUT', s)
+export const checkOllama = (ollama_url: string) => local<Check>('model/check', 'POST', { ollama_url })
+export const testModel = (ollama_url: string, model: string) => local<ToolTest>('model/test', 'POST', { ollama_url, model })
+
+export type Call = { at: string; model_id: string; answered_by: string; input_tokens: number; output_tokens: number; ms: number; error: string | null }
+export const listCalls = () => local<Call[]>('model/calls')
+
+// AWS services share one address and are told apart by the signature's scope. It is not checked here.
+async function aws(service: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  const authorization = `AWS4-HMAC-SHA256 Credential=console/20260101/us-east-1/${service}/aws4_request, SignedHeaders=host, Signature=0`
+  const r = await fetch(path, { method, headers: { authorization, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  if (!r.ok) throw new Error((await r.json()).message)
+  return r
+}
+
+export type Message = { role: 'user' | 'assistant'; content: { text?: string; reasoningContent?: unknown }[] }
+export type Reply = { output: { message: Message }; usage: { inputTokens: number; outputTokens: number }; metrics: { latencyMs: number } }
+export const converse = async (model: string, messages: Message[]): Promise<Reply> =>
+  (await aws('bedrock', 'POST', `/model/${encodeURIComponent(model)}/converse`, { messages })).json()
+
+export type Runtime = { agentRuntimeArn: string; agentRuntimeId: string; agentRuntimeName: string; agentRuntimeVersion: string; status: string; lastUpdatedAt: string }
+export type RuntimeDetail = Runtime & { failureReason?: string; environmentVariables?: Record<string, string>; agentRuntimeArtifact: { containerConfiguration: { containerUri: string } } }
+export type Session = { runtime: string; version: number; id: string; started: string; last_used: string; busy: boolean }
+const agentcore = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => aws('bedrock-agentcore', method, path, body, headers)
+const agentConfig = (image: string, env: Record<string, string>) => ({
+  agentRuntimeArtifact: { containerConfiguration: { containerUri: image } }, environmentVariables: env,
+  roleArn: 'arn:aws:iam::000000000000:role/local', networkConfiguration: { networkMode: 'PUBLIC' },
+})
+export const listRuntimes = async (): Promise<Runtime[]> => (await (await agentcore('POST', '/runtimes/', {})).json()).agentRuntimes
+export const getRuntime = async (id: string): Promise<RuntimeDetail> => (await agentcore('GET', `/runtimes/${id}/`)).json()
+export const createRuntime = async (name: string, image: string, env: Record<string, string>): Promise<Runtime> =>
+  (await agentcore('PUT', '/runtimes/', { agentRuntimeName: name, ...agentConfig(image, env) })).json()
+export const updateRuntime = (id: string, image: string, env: Record<string, string>) => agentcore('PUT', `/runtimes/${id}/`, agentConfig(image, env))
+export const deleteRuntime = (id: string) => agentcore('DELETE', `/runtimes/${id}/`)
+const SESSION = 'x-amzn-bedrock-agentcore-runtime-session-id'
+export const invokeRuntime = (arn: string, session: string, payload: string) =>
+  agentcore('POST', `/runtimes/${encodeURIComponent(arn)}/invocations`, payload, { [SESSION]: session, accept: 'application/json, text/event-stream' })
+export const stopSession = (id: string, session: string) => agentcore('POST', `/runtimes/${id}/stopruntimesession`, {}, { [SESSION]: session })
+export const listSessions = () => local<Session[]>('agentcore/sessions')
+export const sessionLogs = async (runtime: string, session: string) => (await local<{ logs: string }>('agentcore/logs', 'POST', { runtime, session })).logs
+
+export type Addon = { name: string; running: boolean; address: string; container_address: string }
+export const listAddons = () => local<Addon[]>('addons')
+
+const text = (n: Element | Document, tag: string) => n.getElementsByTagName(tag)[0]?.textContent ?? ''
+const all = (n: Element | Document, tag: string) => [...n.getElementsByTagName(tag)]
+
+async function s3(path: string, init?: RequestInit): Promise<Response> {
+  const r = await fetch(path, init)
+  if (!r.ok) {
+    const doc = new DOMParser().parseFromString(await r.text(), 'application/xml')
+    throw new Error(text(doc, 'Message') || `The request failed with HTTP ${r.status}`)
+  }
+  return r
+}
+const xml = async (path: string) => new DOMParser().parseFromString(await (await s3(path)).text(), 'application/xml')
+const at = (bucket: string, key = '') => `/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`
+
+export type Bucket = { name: string; created: string; region: string }
+export type Item = { key: string; size: number; modified: string; storage: string }
+export type Listing = { folders: string[]; items: Item[]; next: string }
+export type Version = { id: string; latest: boolean; modified: string; size: number; deleted: boolean }
+export type Details = { headers: [string, string][]; tags: [string, string][]; versions: Version[] }
+
+export const listBuckets = async (): Promise<Bucket[]> =>
+  all(await xml('/'), 'Bucket').map(b => ({ name: text(b, 'Name'), created: text(b, 'CreationDate'), region: text(b, 'BucketRegion') }))
+export const createBucket = (name: string) => s3(`/${encodeURIComponent(name)}`, { method: 'PUT' })
+export const deleteBucket = (name: string) => s3(`/${name}`, { method: 'DELETE' })
+export const getVersioning = async (b: string) => text(await xml(`/${b}?versioning`), 'Status') === 'Enabled'
+export const setVersioning = (b: string, on: boolean) =>
+  s3(`/${b}?versioning`, { method: 'PUT', body: `<VersioningConfiguration><Status>${on ? 'Enabled' : 'Suspended'}</Status></VersioningConfiguration>` })
+
+export async function listObjects(bucket: string, prefix: string, token = ''): Promise<Listing> {
+  const q = new URLSearchParams({ 'list-type': '2', delimiter: '/', prefix, 'max-keys': '200' })
+  if (token) q.set('continuation-token', token)
+  const d = await xml(`/${bucket}?${q}`)
+  return {
+    folders: all(d, 'CommonPrefixes').map(p => text(p, 'Prefix')),
+    items: all(d, 'Contents').map(c => ({ key: text(c, 'Key'), size: +text(c, 'Size'), modified: text(c, 'LastModified'), storage: text(c, 'StorageClass') })),
+    next: text(d, 'NextContinuationToken'),
+  }
+}
+
+export const upload = (bucket: string, key: string, file: File) =>
+  s3(at(bucket, key), { method: 'PUT', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } })
+export const remove = (bucket: string, key: string, version?: string) =>
+  s3(at(bucket, key) + (version ? `?versionId=${encodeURIComponent(version)}` : ''), { method: 'DELETE' })
+
+export function downloadUrl(bucket: string, key: string, version?: string) {
+  const name = encodeURIComponent(key.split('/').pop() || 'download')
+  // Always download: a stored web page must not run with the console's access.
+  const q = new URLSearchParams({ 'response-content-disposition': `attachment; filename*=UTF-8''${name}` })
+  if (version) q.set('versionId', version)
+  return `${at(bucket, key)}?${q}`
+}
+
+export async function details(bucket: string, key: string): Promise<Details> {
+  const [head, tags, versions] = await Promise.all([
+    s3(at(bucket, key), { method: 'HEAD' }),
+    xml(`${at(bucket, key)}?tagging`),
+    xml(`/${bucket}?versions&prefix=${encodeURIComponent(key)}`),
+  ])
+  const hidden = ['date', 'vary', 'x-amz-request-id', 'accept-ranges', 'content-length', 'last-modified']
+  return {
+    headers: [...head.headers].filter(([k]) => !hidden.includes(k) && !k.startsWith('access-control')),
+    tags: all(tags, 'Tag').map(t => [text(t, 'Key'), text(t, 'Value')]),
+    versions: [...(versions.documentElement?.children ?? [])]
+      .filter(v => ['Version', 'DeleteMarker'].includes(v.tagName) && text(v, 'Key') === key)
+      .map(v => ({ id: text(v, 'VersionId'), latest: text(v, 'IsLatest') === 'true', modified: text(v, 'LastModified'), size: +text(v, 'Size'), deleted: v.tagName === 'DeleteMarker' })),
+  }
+}
+
+export type Queue = { url: string; name: string; attributes: Record<string, string> }
+export type Peeked = { id: string; body: string; attributes: Record<string, { DataType: string; StringValue?: string }>; sent: string; receives: number; group: string | null; state: string }
+const sqs = async (op: string, input: unknown) =>
+  (await aws('sqs', 'POST', '/', input, { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': `AmazonSQS.${op}` })).json()
+export const getQueue = async (url: string): Promise<Queue> =>
+  ({ url, name: url.slice(url.lastIndexOf('/') + 1), attributes: (await sqs('GetQueueAttributes', { QueueUrl: url, AttributeNames: ['All'] })).Attributes })
+export const listQueues = async (): Promise<Queue[]> => Promise.all((((await sqs('ListQueues', {})).QueueUrls ?? []) as string[]).map(getQueue))
+export const createQueue = (name: string, attributes: Record<string, string>) => sqs('CreateQueue', { QueueName: name, Attributes: attributes })
+export const updateQueue = (url: string, attributes: Record<string, string>) => sqs('SetQueueAttributes', { QueueUrl: url, Attributes: attributes })
+export const deleteQueue = (url: string) => sqs('DeleteQueue', { QueueUrl: url })
+export const purgeQueue = (url: string) => sqs('PurgeQueue', { QueueUrl: url })
+export const sendMessage = (url: string, body: string, group?: string, dedup?: string) =>
+  sqs('SendMessage', { QueueUrl: url, MessageBody: body, MessageGroupId: group || undefined, MessageDeduplicationId: dedup || undefined })
+export const redriveQueue = (arn: string) => sqs('StartMessageMoveTask', { SourceArn: arn })
+export const peekQueue = (arn: string) => local<Peeked[]>('sqs/messages', 'POST', { arn })
+
+// SNS uses the older format: form fields in, XML out.
+async function sns(action: string, fields: Record<string, string | undefined> = {}): Promise<Document> {
+  const body = new URLSearchParams({ Action: action, Version: '2010-03-31' })
+  for (const [k, v] of Object.entries(fields)) if (v) body.set(k, v)
+  const authorization = 'AWS4-HMAC-SHA256 Credential=console/20260101/us-east-1/sns/aws4_request, SignedHeaders=host, Signature=0'
+  const r = await fetch('/', { method: 'POST', headers: { authorization }, body })
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/xml')
+  if (!r.ok) throw new Error(doc.querySelector('Message')?.textContent ?? 'The request failed')
+  return doc
+}
+const records = (doc: Document, list: string) => [...doc.querySelectorAll(`${list} > member`)].map(m => Object.fromEntries([...m.children].map(c => [c.tagName, c.textContent ?? ''])))
+export type Subscription = { SubscriptionArn: string; Protocol: string; Endpoint: string }
+export type Delivery = { to: string; by: string | null; error: string | null }
+export type Published = { id: string; topic: string | null; at: string; message: string; subject: string | null; deliveries: Delivery[] }
+export const listTopics = async () => records(await sns('ListTopics'), 'Topics').map(t => t.TopicArn)
+export const createTopic = (name: string, fifo: boolean) =>
+  sns('CreateTopic', { Name: name, ...(fifo && { 'Attributes.entry.1.key': 'FifoTopic', 'Attributes.entry.1.value': 'true', 'Attributes.entry.2.key': 'ContentBasedDeduplication', 'Attributes.entry.2.value': 'true' }) })
+export const deleteTopic = (arn: string) => sns('DeleteTopic', { TopicArn: arn })
+export const listSubscriptions = async (arn: string) => records(await sns('ListSubscriptionsByTopic', { TopicArn: arn }), 'Subscriptions') as Subscription[]
+export const subscribe = (arn: string, protocol: string, endpoint: string, raw: boolean, filter: string) => {
+  const attributes: [string, string][] = []
+  if (raw) attributes.push(['RawMessageDelivery', 'true'])
+  if (filter.trim()) attributes.push(['FilterPolicy', filter])
+  return sns('Subscribe', { TopicArn: arn, Protocol: protocol, Endpoint: endpoint,
+    ...Object.fromEntries(attributes.flatMap(([k, v], i) => [[`Attributes.entry.${i + 1}.key`, k], [`Attributes.entry.${i + 1}.value`, v]])) })
+}
+export const unsubscribe = (arn: string) => sns('Unsubscribe', { SubscriptionArn: arn })
+export const publish = (arn: string, text: string, subject: string, group: string) => sns('Publish', { TopicArn: arn, Message: text, Subject: subject, MessageGroupId: group })
+export const recentMessages = () => local<Published[]>('sns/recent')
+
+export type Rule = { Name: string; Arn: string; State: string; EventPattern?: string; ScheduleExpression?: string; targets: { Id: string; Arn: string }[] }
+export type SentEvent = { id: string; bus: string; at: string; event: { source: string; 'detail-type': string }; deliveries: Delivery[] }
+const events = async (op: string, input: unknown) =>
+  (await aws('events', 'POST', '/', input, { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': `AWSEvents.${op}` })).json()
+export const listBuses = async (): Promise<{ Name: string; Arn: string }[]> => (await events('ListEventBuses', {})).EventBuses
+export const createBus = (name: string) => events('CreateEventBus', { Name: name })
+export const deleteBus = (name: string) => events('DeleteEventBus', { Name: name })
+export const listRules = async (bus: string): Promise<Rule[]> => Promise.all(((await events('ListRules', { EventBusName: bus })).Rules as Rule[]).map(async r =>
+  ({ ...r, targets: (await events('ListTargetsByRule', { Rule: r.Name, EventBusName: bus })).Targets })))
+export const createRule = async (bus: string, name: string, pattern: string, schedule: string, target: string) => {
+  await events('PutRule', { Name: name, EventBusName: bus, EventPattern: pattern || undefined, ScheduleExpression: schedule || undefined })
+  const fifo = target.includes(':sqs:') && target.endsWith('.fifo')
+  if (target) await events('PutTargets', { Rule: name, EventBusName: bus, Targets: [{ Id: 'target-1', Arn: target, SqsParameters: fifo ? { MessageGroupId: name } : undefined }] })
+}
+export const setRule = (bus: string, name: string, on: boolean) => events(on ? 'EnableRule' : 'DisableRule', { Name: name, EventBusName: bus })
+export const deleteRule = async (bus: string, r: Rule) => {
+  if (r.targets.length) await events('RemoveTargets', { Rule: r.Name, EventBusName: bus, Ids: r.targets.map(t => t.Id) })
+  await events('DeleteRule', { Name: r.Name, EventBusName: bus })
+}
+export const putEvent = async (bus: string, source: string, type: string, detail: string) => {
+  const [e] = (await events('PutEvents', { Entries: [{ EventBusName: bus, Source: source, DetailType: type, Detail: detail }] })).Entries
+  if (e.ErrorCode) throw new Error(e.ErrorMessage)
+}
+export const recentEvents = () => local<SentEvent[]>('events/recent')
+
+export type Attr = Record<string, unknown>
+export type Row = Record<string, Attr>
+type KeySchema = { AttributeName: string; KeyType: 'HASH' | 'RANGE' }[]
+export type Table = {
+  TableName: string; TableArn: string; ItemCount: number; TableSizeBytes: number; KeySchema: KeySchema; AttributeDefinitions: { AttributeName: string; AttributeType: string }[]
+  GlobalSecondaryIndexes?: { IndexName: string; KeySchema: KeySchema }[]; LocalSecondaryIndexes?: { IndexName: string; KeySchema: KeySchema }[]; StreamSpecification?: { StreamViewType: string }
+}
+const dynamo = async (op: string, input: unknown) =>
+  (await aws('dynamodb', 'POST', '/', input, { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': `DynamoDB_20120810.${op}` })).json()
+export async function listTables(): Promise<string[]> {
+  const names: string[] = []
+  let from: string | undefined
+  do {
+    const r = await dynamo('ListTables', { ExclusiveStartTableName: from })
+    names.push(...r.TableNames)
+    from = r.LastEvaluatedTableName
+  } while (from)
+  return names
+}
+export const getTable = async (name: string): Promise<Table> => (await dynamo('DescribeTable', { TableName: name })).Table
+export type KeyField = { name: string; type: string }
+export const createTable = (name: string, hash: KeyField, range?: KeyField) => dynamo('CreateTable', {
+  TableName: name, BillingMode: 'PAY_PER_REQUEST',
+  KeySchema: [{ AttributeName: hash.name, KeyType: 'HASH' }, ...(range ? [{ AttributeName: range.name, KeyType: 'RANGE' }] : [])],
+  AttributeDefinitions: [hash, ...(range ? [range] : [])].map(k => ({ AttributeName: k.name, AttributeType: k.type })),
+})
+export const deleteTable = (name: string) => dynamo('DeleteTable', { TableName: name })
+export type Page = { Items: Row[]; LastEvaluatedKey?: Row }
+/** Reads a page of items: all of them, or those in one partition. */
+export const readItems = (t: Table, index: string, partition: string, from?: Row): Promise<Page> => {
+  const common = { TableName: t.TableName, IndexName: index || undefined, Limit: 50, ExclusiveStartKey: from }
+  if (!partition) return dynamo('Scan', common)
+  const schema = [...(t.GlobalSecondaryIndexes ?? []), ...(t.LocalSecondaryIndexes ?? [])].find(i => i.IndexName === index)?.KeySchema ?? t.KeySchema
+  const name = schema.find(k => k.KeyType === 'HASH')!.AttributeName
+  const type = t.AttributeDefinitions.find(a => a.AttributeName === name)!.AttributeType
+  return dynamo('Query', { ...common, KeyConditionExpression: '#k = :v', ExpressionAttributeNames: { '#k': name }, ExpressionAttributeValues: { ':v': { [type]: partition } } })
+}
+export const putItem = (table: string, item: Row) => dynamo('PutItem', { TableName: table, Item: item })
+export const deleteItem = (t: Table, item: Row) => dynamo('DeleteItem', { TableName: t.TableName, Key: Object.fromEntries(t.KeySchema.map(k => [k.AttributeName, item[k.AttributeName]])) })

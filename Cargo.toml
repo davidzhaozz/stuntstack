@@ -1,0 +1,40 @@
+[package]
+name = "homecloud"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+authors = ["David Zhao"]
+description = "A local emulator compatible with AWS APIs, for development and testing"
+
+[dependencies]
+aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "sso", "credentials-process"] }
+aws-credential-types = "1"
+aws-sigv4 = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.22"
+bytes = "1"
+crc-fast = "1.10"
+futures-util = "0.3"
+hex = "0.4"
+httpdate = "1"
+md-5 = "0.11"
+percent-encoding = "2.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+roxmltree = "0.21"
+rusqlite = { version = "0.40", features = ["bundled"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.11"
+sha2 = "0.11"
+time = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "signal"] }
+tokio-util = { version = "0.7", features = ["io"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+time = { version = "0.3", features = ["macros"] }
+
+[profile.release]
+strip = true
