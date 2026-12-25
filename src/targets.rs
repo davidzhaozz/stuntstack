@@ -67,7 +67,7 @@ impl Targets {
             "lambda" => self.lambda.get().ok_or_else(off)?.later(arn, body.to_string().into()).map(drop).map_err(|e| e.message),
             "states" => self.sfn.get().ok_or_else(off)?.from_event(arn, body),
             "events" => {
-                let (source, kind) = x.event.unwrap_or(("homecloud", "Event"));
+                let (source, kind) = x.event.unwrap_or(("stuntstack", "Event"));
                 self.events.get().ok_or_else(off)?.from_service(arn, source, kind, json!([]), serde_json::from_str(body).unwrap_or(json!({"body": body})));
                 Ok(())
             }

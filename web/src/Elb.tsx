@@ -1,9 +1,9 @@
 import * as api from './api'
-import { Browse, Copy, lastPart } from './ui'
+import { Arn, Browse, Copy, lastPart } from './ui'
 
 export const Elb = ({ name }: { name: string }) => (
   <Browse title="Load balancers" path="elb" chosen={name} list={api.listBalancers} idOf={b => b.name} label={b => b.name} note={b => `${b.groups.flatMap(g => g.targets).filter(t => t.state === 'healthy').length} healthy targets`}
-    empty="No load balancers yet. Create one from your code, the AWS CLI or CDK." choose="Choose a load balancer to see where its traffic goes.">
+    empty="No load balancers yet. Create one from your code, the AWS CLI or CDK.">
     {b => <View b={b} />}
   </Browse>
 )
@@ -31,7 +31,7 @@ function View({ b }: { b: api.Balancer }) {
   const url = `${location.origin}/_elb/${b.name}/`
   return (
     <section className="agent" aria-label={b.name}>
-      <header><div><h2>{b.name}</h2><p className="hint key">{b.arn}</p></div><a className="button primary" href={url} target="_blank" rel="noreferrer">Open</a></header>
+      <header><div><h2>{b.name}</h2><Arn text={b.arn} /></div><a className="button primary" href={url} target="_blank" rel="noreferrer">Open</a></header>
       <dl>
         <div><dt>Address for browsers and other programs</dt><dd className="inline"><code>{url}</code><Copy text={url} /></dd></div>
         <div><dt>DNS name, as your AWS code sees it</dt><dd className="inline"><code>{b.dns}</code><Copy text={b.dns} /></dd></div>

@@ -4,7 +4,7 @@ import os, pathlib, re, subprocess
 import boto3, pytest
 
 ROOT = pathlib.Path(__file__).parents[2]
-BIN = os.environ.get("EMULATOR_BIN", str(ROOT / "target/debug/homecloud"))
+BIN = os.environ.get("EMULATOR_BIN", str(ROOT / "target/debug/stuntstack"))
 
 
 @pytest.fixture(scope="session")

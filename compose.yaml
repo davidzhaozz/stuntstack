@@ -1,33 +1,33 @@
-name: homecloud
+name: stuntstack
 services:
-  homecloud:
+  stuntstack:
     build: .
-    image: homecloud:local
+    image: stuntstack:local
     restart: unless-stopped
     init: true
     # Credentials are not checked, so this must stay on 127.0.0.1.
     ports:
-      - "127.0.0.1:${HOMECLOUD_PORT:-4566}:4566"
+      - "127.0.0.1:${STUNTSTACK_PORT:-4566}:4566"
       # X-Ray SDKs send traces here.
-      - "127.0.0.1:${HOMECLOUD_XRAY_PORT:-2000}:2000/udp"
-      - "127.0.0.1:${HOMECLOUD_XRAY_PORT:-2000}:2000"
-    command: ["--seed", "/seed/${HOMECLOUD_SEED:-seed.json}"]
+      - "127.0.0.1:${STUNTSTACK_XRAY_PORT:-2000}:2000/udp"
+      - "127.0.0.1:${STUNTSTACK_XRAY_PORT:-2000}:2000"
+    command: ["--seed", "/seed/${STUNTSTACK_SEED:-seed.json}"]
     environment:
       # The address used in links, such as the ones that confirm SNS subscriptions.
-      HOMECLOUD_URL: ${HOMECLOUD_URL:-http://localhost:${HOMECLOUD_PORT:-4566}}
+      STUNTSTACK_URL: ${STUNTSTACK_URL:-http://localhost:${STUNTSTACK_PORT:-4566}}
       # Lets settings with this address, such as queue URLs, also work inside functions and agents.
-      HOMECLOUD_PUBLIC_PORT: ${HOMECLOUD_PORT:-4566}
-      HOMECLOUD_KAFKA_PORT:
-      HOMECLOUD_OPENSEARCH_PORT:
-      HOMECLOUD_POSTGRES_PORT:
-      HOMECLOUD_MYSQL_PORT:
-      HOMECLOUD_VALKEY_PORT:
-      HOMECLOUD_RABBITMQ_PORT:
+      STUNTSTACK_PUBLIC_PORT: ${STUNTSTACK_PORT:-4566}
+      STUNTSTACK_KAFKA_PORT:
+      STUNTSTACK_OPENSEARCH_PORT:
+      STUNTSTACK_POSTGRES_PORT:
+      STUNTSTACK_MYSQL_PORT:
+      STUNTSTACK_VALKEY_PORT:
+      STUNTSTACK_RABBITMQ_PORT:
     volumes:
       - data:/data
       # Lets it start your agents as containers. This gives it full control of Docker.
       - /var/run/docker.sock:/var/run/docker.sock
-      - ${HOMECLOUD_SEED_DIR:-./seed}:/seed:ro
+      - ${STUNTSTACK_SEED_DIR:-./seed}:/seed:ro
 
   # Optional add-ons. install.sh turns them on by listing them in COMPOSE_PROFILES.
   # They have fixed test passwords or none, so they too must stay on 127.0.0.1.
@@ -35,7 +35,7 @@ services:
     profiles: [kafka]
     image: apache/kafka:4.2.2
     restart: unless-stopped
-    ports: ["127.0.0.1:${HOMECLOUD_KAFKA_PORT:-19092}:19092"]
+    ports: ["127.0.0.1:${STUNTSTACK_KAFKA_PORT:-19092}:19092"]
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -43,7 +43,7 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LISTENERS: INSIDE://:9092,CONTROLLER://:9093,HOST://:19092
       # Containers and programs on your computer reach the broker by different names.
-      KAFKA_ADVERTISED_LISTENERS: INSIDE://kafka:9092,HOST://127.0.0.1:${HOMECLOUD_KAFKA_PORT:-19092}
+      KAFKA_ADVERTISED_LISTENERS: INSIDE://kafka:9092,HOST://127.0.0.1:${STUNTSTACK_KAFKA_PORT:-19092}
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INSIDE:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INSIDE
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -64,7 +64,7 @@ services:
     profiles: [opensearch]
     image: opensearchproject/opensearch:2.19.9
     restart: unless-stopped
-    ports: ["127.0.0.1:${HOMECLOUD_OPENSEARCH_PORT:-19200}:9200"]
+    ports: ["127.0.0.1:${STUNTSTACK_OPENSEARCH_PORT:-19200}:9200"]
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
@@ -82,7 +82,7 @@ services:
     profiles: [postgres]
     image: postgres:17-alpine
     restart: unless-stopped
-    ports: ["127.0.0.1:${HOMECLOUD_POSTGRES_PORT:-15432}:5432"]
+    ports: ["127.0.0.1:${STUNTSTACK_POSTGRES_PORT:-15432}:5432"]
     environment: { POSTGRES_USER: test, POSTGRES_PASSWORD: test, POSTGRES_DB: app }
     volumes: [postgres:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test", "-d", "app"], interval: 3s, retries: 20 }
@@ -91,7 +91,7 @@ services:
     profiles: [mysql]
     image: mysql:8.4
     restart: unless-stopped
-    ports: ["127.0.0.1:${HOMECLOUD_MYSQL_PORT:-13306}:3306"]
+    ports: ["127.0.0.1:${STUNTSTACK_MYSQL_PORT:-13306}:3306"]
     environment: { MYSQL_USER: test, MYSQL_PASSWORD: test, MYSQL_ROOT_PASSWORD: test, MYSQL_DATABASE: app }
     volumes: [mysql:/var/lib/mysql]
     healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-utest", "-ptest"], interval: 3s, start_period: 60s, retries: 20 }
@@ -101,7 +101,7 @@ services:
     image: valkey/valkey:8.1-alpine
     restart: unless-stopped
     command: ["valkey-server", "--appendonly", "yes"]
-    ports: ["127.0.0.1:${HOMECLOUD_VALKEY_PORT:-16379}:6379"]
+    ports: ["127.0.0.1:${STUNTSTACK_VALKEY_PORT:-16379}:6379"]
     volumes: [valkey:/data]
     healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 3s, retries: 20 }
 
@@ -112,8 +112,8 @@ services:
     # RabbitMQ names its data after the host, so the name has to stay the same.
     hostname: rabbitmq
     ports:
-      - "127.0.0.1:${HOMECLOUD_RABBITMQ_PORT:-25672}:5672"
-      - "127.0.0.1:${HOMECLOUD_RABBITMQ_UI_PORT:-25673}:15672"
+      - "127.0.0.1:${STUNTSTACK_RABBITMQ_PORT:-25672}:5672"
+      - "127.0.0.1:${STUNTSTACK_RABBITMQ_UI_PORT:-25673}:15672"
     environment: { RABBITMQ_DEFAULT_USER: test, RABBITMQ_DEFAULT_PASS: test }
     volumes: [rabbitmq:/var/lib/rabbitmq]
     healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"], interval: 10s, timeout: 15s, start_period: 60s, retries: 6 }

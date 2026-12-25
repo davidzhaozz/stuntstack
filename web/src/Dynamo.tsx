@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import * as api from './api'
-import { Dialog, Link, go, message, size, usePoll } from './ui'
+import { Browse, Dialog, go, message, size } from './ui'
 
 const typeNames: Record<string, string> = { S: 'Text', N: 'Number', B: 'Binary' }
 
@@ -16,25 +16,12 @@ function plain(v: api.Attr): unknown {
 }
 const show = (v?: api.Attr) => { if (!v) return ''; const p = plain(v); return typeof p === 'string' ? p : JSON.stringify(p) }
 
-export function Dynamo({ name }: { name: string }) {
-  const [tables, setTables] = useState<string[] | null>(null)
-  const [error, setError] = useState('')
-  const [creating, setCreating] = useState(false)
-  const load = useCallback(() => { api.listTables().then(t => { setTables(t); setError('') }, e => setError(message(e))) }, [])
-  usePoll(load)
-  return (
-    <div className="split">
-      <section className="buckets" aria-label="Tables">
-        <header><h1>Tables</h1><button className="primary" onClick={() => setCreating(true)}>Create table</button></header>
-        {error && <p className="error" role="alert">{error}</p>}
-        {tables?.length === 0 && <p className="hint">No tables yet. Create one here or from your code.</p>}
-        <ul>{tables?.map(t => <li key={t}><Link to={`dynamodb/${t}`} aria-current={t === name ? 'page' : undefined}><strong>{t}</strong></Link></li>)}</ul>
-      </section>
-      {tables?.includes(name) ? <TableView key={name} name={name} onChange={load} /> : <section className="blank"><p>{name && tables ? 'This table does not exist.' : 'Choose a table to see its items.'}</p></section>}
-      {creating && <Create onClose={() => setCreating(false)} onDone={n => { load(); go(`dynamodb/${n}`) }} />}
-    </div>
-  )
-}
+export const Dynamo = ({ name }: { name: string }) => (
+  <Browse title="Tables" path="dynamodb" chosen={name} list={api.listTables} idOf={t => t} label={t => t}
+    create="Create table" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); go(`dynamodb/${n}`) }} />} empty="A table holds items that you find by a key, such as a user by their ID. You have none yet.">
+    {(t, reload) => <TableView name={t} onChange={reload} />}
+  </Browse>
+)
 
 function Create({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
   const [name, setName] = useState('')
@@ -83,7 +70,7 @@ function TableView({ name, onChange }: { name: string; onChange: () => void }) {
       <header>
         <div><h2>{name}</h2><p className="hint">{table.ItemCount} {table.ItemCount === 1 ? 'item' : 'items'}, {size(table.TableSizeBytes)}. {keys.map((k, i) => `${i ? 'Sort' : 'Partition'} key ${k} (${typeOf(k)})`).join(', ')}.{table.StreamSpecification && ' Changes are streamed.'}</p></div>
         <button className="primary" onClick={() => setDialog('add')}>Add item</button>
-        <button onClick={() => setDialog('delete')}>Delete table</button>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete table</button>
       </header>
       <form className="inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (typed === partition) load(); else setPartition(typed) }}>
         {indexes.length > 0 && <select aria-label="Read from" value={index} onChange={e => setIndex(e.target.value)}><option value="">Table</option>{indexes.map(i => <option key={i.IndexName} value={i.IndexName}>Index {i.IndexName}</option>)}</select>}
@@ -101,7 +88,7 @@ function TableView({ name, onChange }: { name: string; onChange: () => void }) {
       {dialog === 'add' && <Edit title="Add item" item={blank} onClose={() => setDialog('')} onSave={async i => { await api.putItem(name, i); await load() }} />}
       {typeof dialog === 'object' && 'edit' in dialog && <Edit title="Edit item" item={dialog.edit} partial={!!index} onClose={() => setDialog('')} onSave={async i => { await api.putItem(name, i); await load() }} />}
       {typeof dialog === 'object' && 'remove' in dialog && <Dialog danger title="Delete this item?" action="Delete item" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteItem(table, dialog.remove); await load() }}><p className="key">{keys.map(k => show(dialog.remove[k])).join(', ')}</p></Dialog>}
-      {dialog === 'delete' && <Dialog danger title={`Delete ${name}?`} action="Delete table" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteTable(name); onChange(); go('dynamodb') }}><p>Its {table.ItemCount} items are deleted too. This cannot be undone.</p></Dialog>}
+      {dialog === 'delete' && <Dialog danger title={`Delete ${name}?`} action="Delete table" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteTable(name); onChange() }}><p>Its {table.ItemCount} items are deleted too. This cannot be undone.</p></Dialog>}
     </section>
   )
 }

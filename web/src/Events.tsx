@@ -1,28 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import * as api from './api'
-import { Deliveries, Dialog, Link, go, lastPart, message, usePoll, when } from './ui'
+import { Arn, Browse, Code, Deliveries, Dialog, go, lastPart, message, usePoll, when } from './ui'
 
-export function Events({ name }: { name: string }) {
-  const [buses, setBuses] = useState<{ Name: string; Arn: string }[]>([])
-  const [error, setError] = useState('')
-  const [creating, setCreating] = useState(false)
-  const [newName, setNewName] = useState('')
-  const load = useCallback(() => { api.listBuses().then(b => { setBuses(b); setError('') }, e => setError(message(e))) }, [])
-  usePoll(load)
-  const bus = buses.find(b => b.Name === (name || 'default'))
-  return (
-    <div className="split">
-      <section className="buckets" aria-label="Event buses">
-        <header><h1>Event buses</h1><button className="primary" onClick={() => setCreating(true)}>Create bus</button></header>
-        {error && <p className="error" role="alert">{error}</p>}
-        <ul>{buses.map(b => <li key={b.Arn}><Link to={`events/${b.Name}`} aria-current={b === bus ? 'page' : undefined}><strong>{b.Name}</strong></Link></li>)}</ul>
-      </section>
-      {bus ? <Bus key={bus.Arn} bus={bus} onChange={load} /> : <section className="blank"><p>{buses.length > 0 && 'This event bus does not exist.'}</p></section>}
-      {creating && <Dialog title="Create bus" action="Create bus" onClose={() => setCreating(false)} onSubmit={async () => { await api.createBus(newName); load(); go(`events/${newName}`) }}>
-        <label>Name<input autoFocus required value={newName} onChange={e => setNewName(e.target.value)} /></label>
-      </Dialog>}
-    </div>
-  )
+export const Events = ({ name }: { name: string }) => (
+  <Browse title="Event buses" path="events" chosen={name} list={api.listBuses} idOf={b => b.Name} label={b => b.Name}
+    create="Create bus" onCreate={(close, reload) => <CreateBus onClose={close} onDone={n => { reload(); go(`events/${n}`) }} />} empty="">
+    {(b, reload) => <Bus bus={b} onChange={reload} />}
+  </Browse>
+)
+
+function CreateBus({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
+  const [name, setName] = useState('')
+  return <Dialog title="Create bus" action="Create bus" onClose={onClose} onSubmit={async () => { await api.createBus(name); onDone(name) }}>
+    <label>Name<input autoFocus required value={name} onChange={e => setName(e.target.value)} /></label>
+  </Dialog>
 }
 
 function Bus({ bus, onChange }: { bus: { Name: string; Arn: string }; onChange: () => void }) {
@@ -45,8 +36,8 @@ function Bus({ bus, onChange }: { bus: { Name: string; Arn: string }; onChange: 
   return (
     <section className="agent" aria-label={bus.Name}>
       <header>
-        <div><h2>{bus.Name}</h2><p className="hint key">{bus.Arn}</p></div>
-        {bus.Name !== 'default' && <button onClick={() => setDialog('delete')}>Delete bus</button>}
+        <div><h2>{bus.Name}</h2><Arn text={bus.Arn} /></div>
+        {bus.Name !== 'default' && <button className="remove" onClick={() => setDialog('delete')}>Delete bus</button>}
       </header>
       <div className="inline"><h3>Rules</h3><button onClick={() => setDialog('rule')}>Create rule</button></div>
       {rules.length === 0 ? <p className="hint">No rules yet, so events on this bus go nowhere.</p> : (
@@ -66,11 +57,11 @@ function Bus({ bus, onChange }: { bus: { Name: string; Arn: string }; onChange: 
       <h3>Recent events</h3>
       {recent.length === 0 ? <p className="hint">Events sent since the emulator started show up here.</p> : (
         <div className="scrollx"><table className="plain"><thead><tr><th>Event</th><th>Delivered to</th><th>Time</th></tr></thead><tbody>{recent.map(e => (
-          <tr key={e.id}><td><details><summary>{e.event['detail-type']} from {e.event.source}</summary><pre>{JSON.stringify(e.event, null, 2)}</pre></details></td><td><Deliveries list={e.deliveries} /></td><td>{when(e.at)}</td></tr>
+          <tr key={e.id}><td><details><summary>{e.event['detail-type']} from {e.event.source}</summary><Code text={JSON.stringify(e.event)} /></details></td><td><Deliveries list={e.deliveries} /></td><td>{when(e.at)}</td></tr>
         ))}</tbody></table></div>
       )}
       {dialog === 'rule' && <CreateRule bus={bus.Name} onClose={() => setDialog('')} onDone={load} />}
-      {dialog === 'delete' && <Dialog danger title={`Delete ${bus.Name}?`} action="Delete bus" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteBus(bus.Name); onChange(); go('events') }}><p>Delete its rules first.</p></Dialog>}
+      {dialog === 'delete' && <Dialog danger title={`Delete ${bus.Name}?`} action="Delete bus" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteBus(bus.Name); onChange() }}><p>Delete its rules first.</p></Dialog>}
       {typeof dialog === 'object' && <Dialog danger title={`Delete ${dialog.Name}?`} action="Delete rule" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteRule(bus.Name, dialog); load() }}><p>Events that match it will no longer be sent on.</p></Dialog>}
     </section>
   )

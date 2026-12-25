@@ -29,6 +29,7 @@ mod own;
 mod pattern;
 mod query;
 mod recent;
+mod calls;
 mod s3;
 mod schedule;
 mod secrets;
@@ -61,6 +62,7 @@ pub struct Config {
 
 struct App {
     config: Config,
+    calls: calls::Calls,
     s3: Arc<s3::store::Store>,
     model: Arc<model::Model>,
     agents: Arc<agentcore::AgentCore>,
@@ -182,12 +184,18 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
 
     // Credentials are not checked, so without this any website open in your
     // browser could read and change local data.
-    let host = req.headers().get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let host = req.headers().get("host").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let host = host.as_str();
+    let console = path.starts_with("/_console") || Scope::of(req.headers(), &[]).is_some_and(|s| s.access_key == "console");
+    let (mut call, mut req) = (None, req);
     let blocked = !host_allowed(host, &app.config.allow_origins)
         || origin.as_deref().is_some_and(|o| !origin_allowed(o, &app.config.allow_origins));
     let site = site(host, &path).filter(|_| !blocked);
     // Functions and APIs answer for themselves, including the CORS headers browsers ask about.
     let own = site.as_ref().is_some_and(|s| s.kind != "gateway");
+    if !(console || blocked || site.is_some()) {
+        (call, req) = calls::Call::of(req).await;
+    }
     let (service, mut res) = if let Some(s) = site {
         let r = if s.kind == "gateway" { app.agents.gateway.serve(&s.id, &s.path, &s.domain, req).await } else if s.kind == "elb" { app.elb.serve(&s.id, &s.path, req).await } else if s.kind == "lambda-url" { app.lambda.serve_url(&s.id, &s.path, &s.domain, req).await } else { app.api.serve(&s.id, &s.path, &s.domain, req).await };
         (s.kind, r)
@@ -214,7 +222,14 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
             h.insert("access-control-allow-headers", w);
         }
     }
-    println!("{} {service} {method} {path} {}ms", res.status().as_u16(), started.elapsed().as_millis());
+    let ms = started.elapsed().as_millis() as u64;
+    if let Some(call) = call {
+        res = app.calls.add(call, service, ms, res).await;
+    }
+    // The web interface asks every few seconds; that would drown out everything else.
+    if !console || res.status().is_server_error() {
+        println!("{} {service} {method} {path} {ms}ms", res.status().as_u16());
+    }
     res
 }
 
@@ -339,7 +354,7 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let xray_port = daemon.as_ref().and_then(|d| d.local_addr().ok()).map_or(2000, |a| a.port());
     let containers = containers::Containers::new(&kv, model.in_container, listener.local_addr()?.port(), xray_port).map_err(|e| std::io::Error::other(e.message))?;
     // Another computer or container may need a different name for this address.
-    let base = std::env::var("HOMECLOUD_URL").ok().filter(|u| !u.is_empty()).unwrap_or(format!("http://localhost:{}", listener.local_addr()?.port()));
+    let base = std::env::var("STUNTSTACK_URL").ok().filter(|u| !u.is_empty()).unwrap_or(format!("http://localhost:{}", listener.local_addr()?.port()));
     let sns = sns::Sns::new(kv.clone(), targets.clone(), model.in_container, base.clone());
     let events = events::Events::open(&config.data_dir, kv.clone(), targets.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let lambda = lambda::Lambda::new(&config.data_dir, kv.clone(), s3.clone(), logs.clone(), dynamo.clone(), targets.clone(), containers.clone(), xray.clone(), base.clone()).map_err(|e| std::io::Error::other(e.message))?;
@@ -365,7 +380,7 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     tokio::spawn(ecs.clone().watch());
     tokio::spawn(sfn.clone().watch());
     println!("Listening on http://{} with data in {}", listener.local_addr()?, config.data_dir.display());
-    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb, sfn }));
+    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, calls: calls::Calls::default(), s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb, sfn }));
     if let Some(d) = daemon {
         tokio::spawn(axum::serve(d, app.clone()).into_future());
     }

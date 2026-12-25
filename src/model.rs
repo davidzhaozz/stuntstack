@@ -174,7 +174,7 @@ impl Model {
         let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
         let service = if path.starts_with("/model/") { "bedrock-runtime" } else { "bedrock" };
         // A different address is useful for private endpoints, and for tests.
-        let base = std::env::var("HOMECLOUD_BEDROCK_ENDPOINT").unwrap_or(format!("https://{service}.{region}.amazonaws.com"));
+        let base = std::env::var("STUNTSTACK_BEDROCK_ENDPOINT").unwrap_or(format!("https://{service}.{region}.amazonaws.com"));
         let url = format!("{}{path}", base.trim_end_matches('/'));
         let identity = credentials.into();
         let params = v4::SigningParams::builder()

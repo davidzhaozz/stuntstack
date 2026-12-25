@@ -33,7 +33,7 @@ export function Addons() {
             <p className="hint">Stands in for {about[a.name]?.[1]}</p>
             {a.running && <dl>
               <div><dt>From your computer</dt><dd><code>{a.address}</code><Copy text={a.address} /></dd></div>
-              <div><dt>From a container on the homecloud network</dt><dd><code>{a.container_address}</code><Copy text={a.container_address} /></dd></div>
+              <div><dt>From a container on the stuntstack network</dt><dd><code>{a.container_address}</code><Copy text={a.container_address} /></dd></div>
             </dl>}
           </li>
         ))}

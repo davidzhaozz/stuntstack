@@ -149,7 +149,7 @@ def test_real_bedrock_gets_a_correctly_signed_request(launch, tmp_path, fake):
     config = tmp_path / "aws"
     config.write_text("[profile dev]\naws_access_key_id = AKIDEXAMPLE\naws_secret_access_key = secret\n")
     # The emulator's own fake credentials must not be picked up instead of the profile.
-    url = launch(tmp_path / "d", HOMECLOUD_BEDROCK_ENDPOINT=fake.url, AWS_CONFIG_FILE=str(config), AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / "none"),
+    url = launch(tmp_path / "d", STUNTSTACK_BEDROCK_ENDPOINT=fake.url, AWS_CONFIG_FILE=str(config), AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / "none"),
                  AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test")[1]
     save(url, provider="bedrock", aws_profile="dev", aws_region="us-west-2")
     fake.status, fake.script = 200, [{"output": {"message": {"role": "assistant", "content": [{"text": "from aws"}]}}, "stopReason": "end_turn",

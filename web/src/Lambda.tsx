@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as api from './api'
-import { Browse, Copy, Dialog, Link, lastPart, message, open, usePoll } from './ui'
+import { Arn, Browse, Code, Copy, Dialog, Link, lastPart, message, open, usePoll } from './ui'
 
 const samples: Record<string, string> = {
   'python3.13': 'def handler(event, context):\n    print("called with", event)\n    return {"hello": event.get("name", "world")}\n',
@@ -10,7 +10,7 @@ const names: Record<string, string> = { 'python3.13': 'Python 3.13', 'nodejs22.x
 
 export const Lambda = ({ name }: { name: string }) => (
   <Browse title="Functions" path="lambda" chosen={name} list={api.listFunctions} idOf={f => f.FunctionName} label={f => f.FunctionName} note={f => f.Runtime ?? 'Container image'}
-    create="Create function" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); open('lambda', n) }} />} empty="No functions yet. Create one here, or deploy one with the AWS SDK or CLI." choose="Choose a function to run it.">
+    create="Create function" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); open('lambda', n) }} />} empty="No functions yet. Create one here, or deploy one with the AWS SDK or CLI.">
     {(f, reload) => <View f={f} reload={reload} />}
   </Browse>
 )
@@ -28,8 +28,6 @@ function Create({ onClose, onDone }: { onClose: () => void; onDone: (name: strin
     </Dialog>
   )
 }
-
-export const tidy = (text: string) => { try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return text } }
 
 function View({ f, reload }: { f: api.Fn; reload: () => void }) {
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof api.functionDetail>> | null>(null)
@@ -51,23 +49,24 @@ function View({ f, reload }: { f: api.Fn; reload: () => void }) {
   return (
     <section className="agent" aria-label={f.FunctionName}>
       <header>
-        <div><h2>{f.FunctionName}</h2><p className="hint key">{f.FunctionArn}</p></div>
+        <div><h2>{f.FunctionName}</h2><Arn text={f.FunctionArn} /></div>
         <Link to={`logs/${encodeURIComponent(f.LoggingConfig?.LogGroup ?? `/aws/lambda/${f.FunctionName}`)}`} className="button">Logs</Link>
         {detail?.download && <a className="button" href={detail.download}>Download code</a>}
-        <button onClick={() => setDeleting(true)}>Delete function</button>
+        <button className="remove" onClick={() => setDeleting(true)}>Delete function</button>
       </header>
       {f.Description && <p>{f.Description}</p>}
       {f.State !== 'Active' && <p className={f.State === 'Failed' ? 'error' : 'hint'}>{f.State === 'Pending' ? 'Getting ready. The runtime may still be downloading.' : f.StateReason ?? f.State}</p>}
-      <form onSubmit={run}>
+      <div className="bench"><form onSubmit={run}>
         <label>Event to send, in JSON<textarea rows={5} value={event} onChange={e => setEvent(e.target.value)} spellCheck={false} /></label>
         <div className="inline"><button className="primary" disabled={busy}>{busy ? 'Running' : 'Run function'}</button><span className="hint">{count.running + count.idle ? `${count.running} running, ${count.idle} waiting for the next call` : 'Nothing running'}</span></div>
       </form>
-      {error && <p className="error" role="alert">{error}</p>}
-      {ran && <div role="status" className="result">
-        <p className={ran.ok ? 'good' : 'error'}>{ran.ok ? `Finished in ${ran.ms} ms` : `Failed after ${ran.ms} ms`}</p>
-        <pre>{tidy(ran.answer)}</pre>
-        <h3>Log</h3><pre className="log">{ran.log}</pre>
-      </div>}
+      <div className="result" role="status"><h3>Result</h3>
+        {error && <p className="error" role="alert">{error}</p>}
+        {!ran && !error && <p className="hint">{busy ? 'Working on it.' : 'Run the function to see its answer and log here.'}</p>}
+        {ran && <><p className={ran.ok ? 'good' : 'error'}>{ran.ok ? `Finished in ${ran.ms} ms` : `Failed after ${ran.ms} ms`}</p>
+          <Code text={ran.answer} />
+          <h3>Log</h3><pre className="log">{ran.log}</pre></>}
+      </div></div>
       <h3>Settings</h3>
       <dl className="pair">
         {[['Runtime', f.Runtime ?? 'Container image'], ['Starts at', f.Handler ?? detail?.image ?? ''], ['Memory', `${f.MemorySize} MB`], ['Time limit', `${f.Timeout} s`]].map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}

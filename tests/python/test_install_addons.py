@@ -15,7 +15,7 @@ def env(tmp_path):
             "docker": f'''case "$*" in
   "info --format"*) echo {memory_mb * 1048576} ;;
   info|"compose version") ;;
-  *"config --images"*) while [ "$1" != --profile ]; do shift; done; echo homecloud:local; echo "$2:1" ;;
+  *"config --images"*) while [ "$1" != --profile ]; do shift; done; echo stuntstack:local; echo "$2:1" ;;
   "image inspect"*) case ",{downloaded}," in *",${{3%:1}},"*) ;; *) exit 1 ;; esac ;;
   *) echo "UNEXPECTED docker $*" >> "{tmp_path}/calls"; exit 1 ;;
 esac''',

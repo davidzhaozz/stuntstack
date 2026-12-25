@@ -12,7 +12,7 @@ const typeNames: Record<string, string> = { SEMANTIC: 'Facts', USER_PREFERENCE: 
 
 export const Memory = ({ id }: { id: string }) => (
   <Browse title="Memories" path="memory" chosen={id} list={api.listMemories} idOf={m => m.id} label={m => m.id.slice(0, -11)} note={m => `Created ${day(m.createdAt)}`}
-    create="Create memory" onCreate={(close, reload) => <Create onClose={close} onDone={i => { reload(); open('memory', i) }} />} empty="No memories yet. Create one here or from your code." choose="Choose a memory to see its conversations and what it learned.">
+    create="Create memory" onCreate={(close, reload) => <Create onClose={close} onDone={i => { reload(); open('memory', i) }} />} empty="No memories yet. Create one here or from your code.">
     {(m, reload) => <View id={m.id} reload={reload} />}
   </Browse>
 )
@@ -62,7 +62,7 @@ function View({ id, reload }: { id: string; reload: () => void }) {
   const records = found ?? state.records
   return (
     <section className="agent" aria-label={m.name}>
-      <header><div><h2>{m.name}</h2><p className="hint">Keeps conversations for {m.eventExpiryDuration} days</p></div><button onClick={() => setRemoving(true)}>Delete memory</button></header>
+      <header><div><h2>{m.name}</h2><p className="hint">Keeps conversations for {m.eventExpiryDuration} days</p></div><button className="remove" onClick={() => setRemoving(true)}>Delete memory</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <dl><div><dt>ID, for your code</dt><dd className="inline"><code>{m.id}</code><Copy text={m.id} /></dd></div></dl>
       {m.strategies.length > 0 && <div className="scrollx"><table className="plain"><thead><tr><th>Learns</th><th>Name</th><th>Stored in</th></tr></thead><tbody>{m.strategies.map(s => <tr key={s.strategyId}><td>{typeNames[s.type] ?? s.type}</td><td>{s.name}</td><td><code>{s.namespaces.join(' ')}</code></td></tr>)}</tbody></table></div>}

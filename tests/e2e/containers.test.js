@@ -9,10 +9,10 @@ import { ClusterNotFoundException, CreateClusterCommand, CreateServiceCommand, D
 import { CreateListenerCommand, CreateLoadBalancerCommand, CreateRuleCommand, CreateTargetGroupCommand, ElasticLoadBalancingV2Client, TargetGroupNotFoundException, DescribeTargetGroupsCommand, waitUntilTargetInService } from '@aws-sdk/client-elastic-load-balancing-v2'
 import { CloudWatchLogsClient, CreateLogGroupCommand, GetLogEventsCommand } from '@aws-sdk/client-cloudwatch-logs'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
 const skip = spawnSync('docker', ['info']).status !== 0 && 'needs Docker'
 const image = 'public.ecr.aws/lambda/nodejs:22' // already here for the Lambda tests, and it has Node
-const data = mkdtempSync(join(tmpdir(), 'homecloud-ecs-'))
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-ecs-'))
 const networkConfiguration = { awsvpcConfiguration: { subnets: ['subnet-1'] } }
 let proc, options, endpoint, ecs
 before(async () => {

@@ -23,6 +23,9 @@ export const saveSettings = (s: Settings) => local<Settings>('model', 'PUT', s)
 export const checkOllama = (ollama_url: string) => local<Check>('model/check', 'POST', { ollama_url })
 export const testModel = (ollama_url: string, model: string) => local<ToolTest>('model/test', 'POST', { ollama_url, model })
 
+export type SdkCall = { id: number; at: string; service: string; operation: string; status: number; ms: number; error: string | null }
+export const listSdkCalls = () => local<{ total: number; calls: SdkCall[] }>('calls')
+
 export type Call = { at: string; model_id: string; answered_by: string; input_tokens: number; output_tokens: number; ms: number; error: string | null }
 export const listCalls = () => local<Call[]>('model/calls')
 
@@ -137,6 +140,7 @@ const sqs = async (op: string, input: unknown) =>
   (await aws('sqs', 'POST', '/', input, { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': `AmazonSQS.${op}` })).json()
 export const getQueue = async (url: string): Promise<Queue> =>
   ({ url, name: url.slice(url.lastIndexOf('/') + 1), attributes: (await sqs('GetQueueAttributes', { QueueUrl: url, AttributeNames: ['All'] })).Attributes })
+export const listQueueNames = async (): Promise<string[]> => ((await sqs('ListQueues', {})).QueueUrls ?? []).map((u: string) => u.split('/').pop())
 export const listQueues = async (): Promise<Queue[]> => Promise.all((((await sqs('ListQueues', {})).QueueUrls ?? []) as string[]).map(getQueue))
 export const createQueue = (name: string, attributes: Record<string, string>) => sqs('CreateQueue', { QueueName: name, Attributes: attributes })
 export const updateQueue = (url: string, attributes: Record<string, string>) => sqs('SetQueueAttributes', { QueueUrl: url, Attributes: attributes })

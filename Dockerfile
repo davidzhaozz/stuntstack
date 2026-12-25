@@ -16,10 +16,10 @@ COPY --from=web /web/dist ./web/dist
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
-COPY --from=build /app/target/release/homecloud /usr/local/bin/homecloud
+COPY --from=build /app/target/release/stuntstack /usr/local/bin/stuntstack
 # Runs as root because controlling Docker, which it needs to start agents, is
 # equivalent to root anyway.
 VOLUME /data
 EXPOSE 4566 2000 2000/udp
 # Compose publishes this port on 127.0.0.1 only.
-ENTRYPOINT ["homecloud", "--host", "0.0.0.0", "--data-dir", "/data"]
+ENTRYPOINT ["stuntstack", "--host", "0.0.0.0", "--data-dir", "/data"]

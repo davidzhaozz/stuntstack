@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CreateActivityCommand, CreateStateMachineCommand, DescribeExecutionCommand, ExecutionAlreadyExists, GetActivityTaskCommand, InvalidDefinition, SFNClient, SendTaskSuccessCommand, StartExecutionCommand, StartSyncExecutionCommand, TestStateCommand, paginateGetExecutionHistory } from '@aws-sdk/client-sfn'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const data = mkdtempSync(join(tmpdir(), 'homecloud-sfn-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-sfn-'))
 const roleArn = 'arn:aws:iam::000000000000:role/flow'
 let proc, sfn
 before(async () => {

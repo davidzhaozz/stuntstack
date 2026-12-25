@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as api from './api'
-import { Browse, Copy, Dialog, message, open } from './ui'
+import { Arn, Code, Browse, Dialog, message, open } from './ui'
 
 const trust = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' }] }
 const policy = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' }] }
@@ -8,7 +8,7 @@ const starts = { Role: trust, Policy: policy, User: null }
 
 export const Iam = ({ arn }: { arn: string }) => (
   <Browse title="Access" path="iam" chosen={arn} list={api.listIdentities} idOf={i => i.arn} label={i => i.name} note={i => i.kind}
-    create="Create" onCreate={(close, reload) => <Create onClose={close} onDone={(k, n) => { reload(); open('iam', `arn:aws:iam::000000000000:${k.toLowerCase()}/${n}`) }} />} empty="No roles, users or policies yet." choose="Permissions are saved but not enforced: every request is allowed.">
+    create="Create" onCreate={(close, reload) => <Create onClose={close} onDone={(k, n) => { reload(); open('iam', `arn:aws:iam::000000000000:${k.toLowerCase()}/${n}`) }} />} empty="No roles, users or policies yet.">
     {(i, reload) => <Detail i={i} reload={reload} />}
   </Browse>
 )
@@ -43,22 +43,21 @@ function Detail({ i, reload }: { i: api.Identity; reload: () => void }) {
   return (
     <section className="agent" aria-label={name}>
       <header>
-        <div><h2>{name}</h2><p className="hint key">{i.arn}</p></div>
-        <Copy text={i.arn} />
+        <div><h2>{name}</h2><Arn text={i.arn} /></div>
         {kind === 'User' && <button onClick={() => attempt(api.createAccessKey(name).then(setMade))}>Create access key</button>}
         {kind !== 'Policy' && <button onClick={() => setDialog('attach')}>Attach policy</button>}
-        <button onClick={() => setDialog('delete')}>Delete {kind.toLowerCase()}</button>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete {kind.toLowerCase()}</button>
       </header>
       {i.description && <p>{i.description}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {made && <div><p>The secret is shown only once.</p><pre>{`AWS_ACCESS_KEY_ID=${made.id}\nAWS_SECRET_ACCESS_KEY=${made.secret}`}</pre></div>}
-      {i.document && <><h3>Who may use it</h3><pre>{i.document}</pre></>}
-      {text && <><h3>Permissions</h3><pre>{text}</pre></>}
+      {i.document && <><h3>Who may use it</h3><Code text={i.document} /></>}
+      {text && <><h3>Permissions</h3><Code text={text} /></>}
       {access && <>
         <h3>Policies</h3>
         {access.attached.length + access.inline.length === 0 && <p className="hint">None. On AWS it would have no permissions.</p>}
         <ul className="versions">{access.attached.map(p => <li key={p.arn}><span>{p.name}<small className="key">{p.arn}</small></span><button className="small" onClick={() => attempt(api.attachPolicy(i, p.arn, false))}>Detach</button></li>)}</ul>
-        {access.inline.map(p => <details key={p.name}><summary>{p.name}</summary><pre>{p.document}</pre></details>)}
+        {access.inline.map(p => <details key={p.name}><summary>{p.name}</summary><Code text={p.document} /></details>)}
         {access.keys.length > 0 && <><h3>Access keys</h3><ul>{access.keys.map(k => <li key={k}>{k}</li>)}</ul></>}
       </>}
       {dialog === 'attach' && <Dialog title="Attach policy" action="Attach policy" onClose={() => setDialog('')} onSubmit={async () => { await api.attachPolicy(i, arn, true); load() }}><label>Policy ARN<input autoFocus required value={arn} onChange={e => setArn(e.target.value)} placeholder="arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess" /></label></Dialog>}

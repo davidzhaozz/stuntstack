@@ -11,8 +11,8 @@ import { BedrockRuntimeClient, ConverseCommand, ConverseStreamCommand, InvokeMod
 import { BedrockAgentCoreClient, InvokeAgentRuntimeCommand } from '@aws-sdk/client-bedrock-agentcore'
 import * as Control from '@aws-sdk/client-bedrock-agentcore-control'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const data = mkdtempSync(join(tmpdir(), 'homecloud-agents-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-agents-'))
 const modelId = 'anthropic.claude-sonnet-4-20250514-v1:0'
 const messages = [{ role: 'user', content: [{ text: 'hi' }] }]
 let proc, ollama, options
@@ -52,7 +52,7 @@ test('converse, with and without streaming', async () => {
 })
 
 test('create and invoke an agent runtime', { skip: spawnSync('docker', ['info']).status !== 0 && 'needs Docker' }, async () => {
-  const image = 'homecloud-test-agent:latest'
+  const image = 'stuntstack-test-agent:latest'
   assert.equal(spawnSync('docker', ['build', '-q', '-t', image, new URL('../python/agent', import.meta.url).pathname]).status, 0)
   const control = new Control.BedrockAgentCoreControlClient(options)
   const made = await control.send(new Control.CreateAgentRuntimeCommand({

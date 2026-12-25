@@ -1,6 +1,6 @@
 import { useCallback, useState, type CSSProperties } from 'react'
 import * as api from './api'
-import { Browse, message, usePoll } from './ui'
+import { Arn, Browse, Code, message, usePoll } from './ui'
 
 const took = (s: number) => (s >= 1 ? `${s.toFixed(2)} s` : `${Math.max(s * 1000, 0).toFixed(s < 0.01 ? 1 : 0)} ms`)
 const title = (t: api.TraceSummary) => t.Http?.HttpURL ? `${t.Http.HttpMethod ?? ''} ${t.Http.HttpURL.replace(/^\w+:\/\/[^/]+/, '') || '/'}` : t.EntryPoint?.Name ?? t.Id
@@ -8,7 +8,7 @@ const started = (id: string) => new Date(parseInt(id.split('-')[1], 16) * 1000).
 
 export const Xray = ({ id }: { id: string }) => (
   <Browse title="Traces" path="xray" chosen={id} list={() => api.listTraces('')} idOf={t => t.Id} label={title} note={t => `${started(t.Id)}, ${took(t.Duration)}${t.HasFault ? ', failed' : t.HasThrottle ? ', throttled' : t.HasError ? ', error' : ''}`}
-    empty="No traces in the last six hours. Turn on active tracing for a function or an API stage, or use the X-Ray SDK." choose="Choose a trace to see where its time went.">
+    empty="No traces in the last six hours. Turn on active tracing for a function or an API stage, or use the X-Ray SDK.">
     {t => <View key={t.Id} id={t.Id} name={title(t)} />}
   </Browse>
 )
@@ -40,7 +40,7 @@ function View({ id, name }: { id: string; name: string }) {
   const { subsegments: _, ...shown } = picked ?? { subsegments: [] }
   return (
     <section className="agent" aria-label={name}>
-      <header><div><h2>{name}</h2><p className="hint key">{id}</p></div></header>
+      <header><div><h2>{name}</h2><Arn text={id} /></div></header>
       {error && <p className="error" role="alert">{error}</p>}
       {list.length > 0 && <div className="trace">
         <p className="ruler" aria-hidden="true"><span>0</span><span>{took(span / 2)}</span><span>{took(span)}</span></p>
@@ -56,7 +56,7 @@ function View({ id, name }: { id: string; name: string }) {
           )
         })}</ul>
       </div>}
-      {picked ? <><h3>{picked.name}</h3><pre>{JSON.stringify(shown, null, 2)}</pre></> : list.length > 0 && <p className="hint">Choose a bar for its details.</p>}
+      {picked ? <><h3>{picked.name}</h3><Code text={JSON.stringify(shown)} /></> : list.length > 0 && <p className="hint">Choose a bar for its details.</p>}
     </section>
   )
 }

@@ -1,52 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as api from './api'
-import { Dialog, Link, go, message, size, when } from './ui'
+import { Browse, Dialog, go, message, size, when } from './ui'
 
-export function S3({ bucket }: { bucket: string }) {
-  const [buckets, setBuckets] = useState<api.Bucket[] | null>(null)
-  const [creating, setCreating] = useState(false)
+export const S3 = ({ bucket }: { bucket: string }) => (
+  <Browse title="Buckets" path="s3" chosen={bucket} list={api.listBuckets} idOf={b => b.name} label={b => b.name} note={b => b.region}
+    create="Create bucket" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); go(`s3/${n}`) }} />} empty="A bucket is a place for files. You have none yet.">
+    {(b, reload) => <Objects bucket={b.name} onGone={reload} />}
+  </Browse>
+)
+
+function Create({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
   const [name, setName] = useState('')
-  const [error, setError] = useState('')
-  const load = useCallback(() => api.listBuckets().then(b => { setBuckets(b); setError('') }, e => setError(message(e))), [])
-  useEffect(() => { load() }, [load, bucket])
-
   return (
-    <div className="split">
-      <section className="buckets" aria-label="Buckets">
-        <header>
-          <h1>Buckets</h1>
-          <button className="primary" onClick={() => { setName(''); setCreating(true) }}>Create bucket</button>
-        </header>
-        {error && <p className="error" role="alert">{error}</p>}
-        {buckets?.length === 0 && <p className="hint">No buckets yet. Create one here, or from your code.</p>}
-        <ul>
-          {buckets?.map(b => (
-            <li key={b.name}>
-              <Link to={`s3/${b.name}`} aria-current={b.name === bucket ? 'page' : undefined}>
-                <strong>{b.name}</strong>
-                <span>{b.region}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-      {bucket
-        ? <Objects key={bucket} bucket={bucket} />
-        : <section className="blank"><p>Choose a bucket to see what is in it.</p></section>}
-      {creating && (
-        <Dialog title="Create bucket" action="Create bucket" onClose={() => setCreating(false)}
-          onSubmit={async () => { await api.createBucket(name); await load(); go(`s3/${name}`) }}>
-          <label>Name<input autoFocus required value={name} onChange={e => setName(e.target.value)} placeholder="my-app-uploads" /></label>
-          <p className="hint">3 to 63 characters: lowercase letters, numbers, hyphens and dots.</p>
-        </Dialog>
-      )}
-    </div>
+    <Dialog title="Create bucket" action="Create bucket" onClose={onClose} onSubmit={async () => { await api.createBucket(name); onDone(name) }}>
+      <label>Name<input autoFocus required value={name} onChange={e => setName(e.target.value)} placeholder="my-app-uploads" /></label>
+      <p className="hint">3 to 63 characters: lowercase letters, numbers, hyphens and dots.</p>
+    </Dialog>
   )
 }
 
 type Pending = { kind: 'object'; key: string } | { kind: 'version'; key: string; id: string } | { kind: 'bucket' }
 
-function Objects({ bucket }: { bucket: string }) {
+function Objects({ bucket, onGone }: { bucket: string; onGone: () => void }) {
   const [prefix, setPrefix] = useState('')
   const [list, setList] = useState<api.Listing | null>(null)
   const [versioning, setVersioning] = useState(false)
@@ -104,7 +79,7 @@ function Objects({ bucket }: { bucket: string }) {
           <input type="checkbox" checked={versioning} disabled={!list} onChange={e => attempt(api.setVersioning(bucket, e.target.checked))} />
           Keep old versions
         </label>
-        <button onClick={() => setPending({ kind: 'bucket' })}>Delete bucket</button>
+        <button className="remove" onClick={() => setPending({ kind: 'bucket' })}>Delete bucket</button>
         <button className="primary" onClick={() => picker.current?.click()}>Upload files</button>
         <input ref={picker} type="file" multiple hidden onChange={e => { upload([...(e.target.files ?? [])]); e.target.value = '' }} />
       </header>
@@ -136,7 +111,7 @@ function Objects({ bucket }: { bucket: string }) {
           action={pending.kind === 'bucket' ? 'Delete bucket' : pending.kind === 'version' ? 'Delete version' : 'Delete object'}
           onClose={() => setPending(null)}
           onSubmit={async () => {
-            if (pending.kind === 'bucket') { await api.deleteBucket(bucket); go('s3'); return }
+            if (pending.kind === 'bucket') { await api.deleteBucket(bucket); onGone(); return }
             await api.remove(bucket, pending.key, pending.kind === 'version' ? pending.id : undefined)
             setSelected('')
             refresh()

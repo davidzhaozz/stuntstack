@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as api from './api'
-import { Browse, Copy, Dialog, day, message, open } from './ui'
+import { Arn, Browse, Copy, Dialog, day, message, open } from './ui'
 
 function ValueForm({ title, action, value = '', onClose, onSave }: { title: string; action: string; value?: string; onClose: () => void; onSave: (v: string) => Promise<unknown> }) {
   const [text, setText] = useState(value)
@@ -9,7 +9,7 @@ function ValueForm({ title, action, value = '', onClose, onSave }: { title: stri
 
 export const Secrets = ({ name }: { name: string }) => (
   <Browse title="Secrets" path="secrets" chosen={name} list={api.listSecrets} idOf={s => s.Name} label={s => s.Name} note={s => (s.DeletedDate ? 'Waiting to be deleted' : `Changed ${day(s.LastChangedDate)}`)}
-    create="Create secret" onCreate={(close, reload) => <CreateSecret onClose={close} onDone={n => { reload(); open('secrets', n) }} />} empty="No secrets yet. Create one here or from your code." choose="Choose a secret to see its value.">
+    create="Create secret" onCreate={(close, reload) => <CreateSecret onClose={close} onDone={n => { reload(); open('secrets', n) }} />} empty="No secrets yet. Create one here or from your code.">
     {(s, reload) => <SecretView secret={s} reload={reload} />}
   </Browse>
 )
@@ -38,10 +38,10 @@ function SecretView({ secret: s, reload }: { secret: api.Secret; reload: () => v
   return (
     <section className="agent" aria-label={s.Name}>
       <header>
-        <div><h2>{s.Name}</h2><p className="hint key">{s.ARN}</p></div>
+        <div><h2>{s.Name}</h2><Arn text={s.ARN} /></div>
         {s.DeletedDate ? <button className="primary" onClick={() => api.restoreSecret(s.Name).then(reload, e => setError(message(e)))}>Restore secret</button> : <>
           <button onClick={() => read().then(v => { setValue(v); setDialog('edit') }, e => setError(message(e)))}>Change value</button>
-          <button onClick={() => setDialog('delete')}>Delete secret</button></>}
+          <button className="remove" onClick={() => setDialog('delete')}>Delete secret</button></>}
       </header>
       {s.Description && <p>{s.Description}</p>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -63,7 +63,7 @@ const typeNames: Record<string, string> = { String: 'Text', StringList: 'List, s
 
 export const Parameters = ({ name }: { name: string }) => (
   <Browse title="Parameters" path="parameters" chosen={name} list={api.listParameters} idOf={p => p.Name} label={p => p.Name} note={p => `${typeNames[p.Type]}, version ${p.Version}`}
-    create="Create parameter" onCreate={(close, reload) => <CreateParameter onClose={close} onDone={n => { reload(); open('parameters', n) }} />} empty="No parameters yet. Create one here or from your code." choose="Choose a parameter to see its value and history.">
+    create="Create parameter" onCreate={(close, reload) => <CreateParameter onClose={close} onDone={n => { reload(); open('parameters', n) }} />} empty="No parameters yet. Create one here or from your code.">
     {(p, reload) => <ParameterView parameter={p} reload={reload} />}
   </Browse>
 )
@@ -93,7 +93,7 @@ function ParameterView({ parameter: p, reload }: { parameter: api.Parameter; rel
       <header>
         <div><h2>{p.Name}</h2><p className="hint">{typeNames[p.Type]}</p></div>
         <button disabled={!history.length} onClick={() => setDialog('edit')}>Change value</button>
-        <button onClick={() => setDialog('delete')}>Delete parameter</button>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete parameter</button>
       </header>
       {p.Description && <p>{p.Description}</p>}
       {error && <p className="error" role="alert">{error}</p>}

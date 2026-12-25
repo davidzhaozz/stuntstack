@@ -6,7 +6,7 @@ const spans: [string, number][] = [['Last 5 minutes', 5], ['Last hour', 60], ['L
 
 export const Logs = ({ name }: { name: string }) => (
   <Browse title="Log groups" path="logs" chosen={name} list={api.listLogGroups} idOf={g => g.logGroupName} label={g => g.logGroupName} note={g => size(g.storedBytes)}
-    empty="No logs yet. Functions write here when they run." choose="Choose a log group to read it.">
+    empty="No logs yet. Functions write here when they run.">
     {(g, reload) => <View group={g} reload={reload} />}
   </Browse>
 )
@@ -25,7 +25,7 @@ function View({ group: g, reload }: { group: api.LogGroup; reload: () => void })
     <section className="agent" aria-label={g.logGroupName}>
       <header>
         <div><h2>{g.logGroupName}</h2><p className="hint">{g.retentionInDays ? `Kept for ${g.retentionInDays} days` : 'Kept until you delete it'}. New lines appear at the top.</p></div>
-        <button onClick={() => setDeleting(true)}>Delete log group</button>
+        <button className="remove" onClick={() => setDeleting(true)}>Delete log group</button>
       </header>
       <form className="inline" onSubmit={e => { e.preventDefault(); setPattern(text) }}>
         <input aria-label="Filter" value={text} onChange={e => setText(e.target.value)} placeholder={'Words, or a pattern such as { $.level = "error" }'} spellCheck={false} />

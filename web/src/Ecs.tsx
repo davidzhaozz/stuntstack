@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect } from 'react'
 import * as api from './api'
-import { Browse, Copy, Dialog, day, lastPart, message, open, usePoll } from './ui'
+import { Arn, Browse, Copy, Dialog, day, lastPart, message, open, usePoll } from './ui'
 
 const sample = JSON.stringify({
   family: 'web', requiresCompatibilities: ['FARGATE'], networkMode: 'awsvpc', cpu: '256', memory: '512',
@@ -15,7 +15,7 @@ const tone = (bad: boolean, good: boolean) => (bad ? 'error' : good ? 'good' : '
 
 export const Ecs = ({ name }: { name: string }) => (
   <Browse title="Clusters" path="ecs" chosen={name} list={api.listClusters} idOf={c => c.clusterName} label={c => c.clusterName} note={c => `${c.runningTasksCount} running${c.pendingTasksCount ? `, ${c.pendingTasksCount} starting` : ''}`}
-    create="Create cluster" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); open('ecs', n) }} />} empty="No clusters yet. A cluster is a name that groups your services and tasks." choose="Choose a cluster to see its services and tasks.">
+    create="Create cluster" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); open('ecs', n) }} />} empty="No clusters yet. A cluster is a name that groups your services and tasks.">
     {(c, reload) => <View c={c} reload={reload} />}
   </Browse>
 )
@@ -57,9 +57,9 @@ function View({ c, reload }: { c: api.Cluster; reload: () => void }) {
   return (
     <section className="agent" aria-label={c.clusterName}>
       <header>
-        <div><h2>{c.clusterName}</h2><p className="hint key">{c.clusterArn}</p></div>
+        <div><h2>{c.clusterName}</h2><Arn text={c.clusterArn} /></div>
         <button className="primary" onClick={() => setDialog('run')}>Run a task</button>
-        <button onClick={() => setDialog('delete')}>Delete cluster</button>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete cluster</button>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       <h3>Services</h3>

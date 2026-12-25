@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react'
 import * as api from './api'
-import { Browse, Copy, Dialog, message, open, usePoll, when } from './ui'
+import { Browse, Code, Copy, Dialog, message, open, usePoll, when } from './ui'
 
 const kindNames: Record<string, string> = { lambda: 'Function', openApiSchema: 'Web API', apiGateway: 'REST API here', mcpServer: 'MCP server', agentcoreRuntime: 'Agent' }
 const stateNames: Record<string, string> = { READY: 'Ready', CREATING: 'Being added', UPDATING: 'Updating', SYNCHRONIZING: 'Reading its tools', FAILED: 'Failed', UPDATE_UNSUCCESSFUL: 'Update failed', SYNCHRONIZE_UNSUCCESSFUL: 'Its tools could not be read' }
@@ -8,7 +8,7 @@ const callers: Record<string, string> = { NONE: 'Anyone on this computer may cal
 
 export const Tools = ({ id }: { id: string }) => (
   <Browse title="Gateways" path="gateways" chosen={id} list={api.listGateways} idOf={g => g.gatewayId} label={g => g.name} note={g => (g.authorizerType === 'NONE' ? 'Open to all callers' : g.authorizerType === 'AWS_IAM' ? 'AWS credentials' : 'Tokens')}
-    create="Create gateway" onCreate={(close, reload) => <Create onClose={close} onDone={i => { reload(); open('gateways', i) }} />} empty="No gateways yet. A gateway offers functions and APIs to agents as tools." choose="Choose a gateway to see and try its tools.">
+    create="Create gateway" onCreate={(close, reload) => <Create onClose={close} onDone={i => { reload(); open('gateways', i) }} />} empty="No gateways yet. A gateway offers functions and APIs to agents as tools.">
     {(g, reload) => <View g={g} reload={reload} />}
   </Browse>
 )
@@ -70,10 +70,9 @@ function View({ g, reload }: { g: api.ToolGateway; reload: () => void }) {
     setBusy(false)
     load()
   }
-  const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2) } catch { return s } }
   return (
     <section className="agent" aria-label={g.name}>
-      <header><div><h2>{g.name}</h2><p className="hint">{callers[g.authorizerType] ?? g.authorizerType}</p></div><button onClick={() => setDialog('add')}>Add target</button><button onClick={() => setDialog('delete')}>Delete gateway</button></header>
+      <header><div><h2>{g.name}</h2><p className="hint">{callers[g.authorizerType] ?? g.authorizerType}</p></div><button onClick={() => setDialog('add')}>Add target</button><button className="remove" onClick={() => setDialog('delete')}>Delete gateway</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <dl><div><dt>Address for MCP clients</dt><dd className="inline"><code>{url}</code><Copy text={url} /></dd></div></dl>
       {!targets.length && <p>It has no targets yet. A target is a function, a web API or another MCP server whose tools it offers.</p>}
@@ -88,7 +87,7 @@ function View({ g, reload }: { g: api.ToolGateway; reload: () => void }) {
         <label>Arguments, in JSON<textarea rows={5} value={args} onChange={e => setArgs(e.target.value)} spellCheck={false} /></label>
         {g.authorizerType === 'CUSTOM_JWT' && <label>Token<input required value={token} onChange={e => setToken(e.target.value)} autoComplete="off" /></label>}
         <div className="inline"><button className="primary" disabled={busy}>{busy ? 'Calling' : 'Call tool'}</button><button type="button" onClick={() => setTool(null)}>Close</button></div>
-        {answer && <><h3 className={answer.failed ? 'error' : undefined}>{answer.failed ? 'It failed' : 'Answer'}</h3><pre aria-label="Answer">{pretty(answer.text)}</pre></>}
+        {answer && <><h3 className={answer.failed ? 'error' : undefined}>{answer.failed ? 'It failed' : 'Answer'}</h3><Code aria-label="Answer" text={answer.text} /></>}
       </form>}
       {calls.length > 0 && <><h3>Latest calls</h3><div className="scrollx"><table className="plain"><thead><tr><th>Tool</th><th>When</th><th>Result</th></tr></thead><tbody>{calls.slice(0, 20).map(c => <tr key={c.id}><td>{c.tool ?? c.target}</td><td>{when(c.at)}</td><td>{c.error ? <span className="error cut" title={c.error}>{c.error}</span> : 'Answered'}</td></tr>)}</tbody></table></div></>}
       {dialog === 'add' && <AddTarget id={id} onClose={() => setDialog('')} onDone={load} />}

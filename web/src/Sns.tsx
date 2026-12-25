@@ -1,29 +1,15 @@
 import { useCallback, useState, type FormEvent } from 'react'
 import * as api from './api'
-import { Deliveries, Dialog, Link, go, lastPart, message, usePoll, when } from './ui'
+import { Arn, Browse, Deliveries, Dialog, go, lastPart, message, usePoll, when } from './ui'
 
 const kinds: Record<string, string> = { sqs: 'Queue', http: 'Web address (http)', https: 'Web address (https)', email: 'Email, shown here only', sms: 'Text message, shown here only' }
 
-export function Sns({ name }: { name: string }) {
-  const [topics, setTopics] = useState<string[] | null>(null)
-  const [error, setError] = useState('')
-  const [creating, setCreating] = useState(false)
-  const load = useCallback(() => { api.listTopics().then(t => { setTopics(t); setError('') }, e => setError(message(e))) }, [])
-  usePoll(load)
-  const arn = topics?.find(t => lastPart(t) === name)
-  return (
-    <div className="split">
-      <section className="buckets" aria-label="Topics">
-        <header><h1>Topics</h1><button className="primary" onClick={() => setCreating(true)}>Create topic</button></header>
-        {error && <p className="error" role="alert">{error}</p>}
-        {topics?.length === 0 && <p className="hint">No topics yet. Create one here or from your code.</p>}
-        <ul>{topics?.map(t => <li key={t}><Link to={`sns/${lastPart(t)}`} aria-current={t === arn ? 'page' : undefined}><strong>{lastPart(t)}</strong></Link></li>)}</ul>
-      </section>
-      {arn ? <Topic key={arn} arn={arn} onChange={load} /> : <section className="blank"><p>{name && topics ? 'This topic does not exist.' : 'Choose a topic to see who gets its messages.'}</p></section>}
-      {creating && <Create onClose={() => setCreating(false)} onDone={n => { load(); go(`sns/${n}`) }} />}
-    </div>
-  )
-}
+export const Sns = ({ name }: { name: string }) => (
+  <Browse title="Topics" path="sns" chosen={name} list={api.listTopics} idOf={lastPart} label={lastPart}
+    create="Create topic" onCreate={(close, reload) => <Create onClose={close} onDone={n => { reload(); go(`sns/${n}`) }} />} empty="A topic sends each message to everyone who subscribed to it. You have none yet.">
+    {(t, reload) => <Topic arn={t} onChange={reload} />}
+  </Browse>
+)
 
 function Create({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
   const [name, setName] = useState('')
@@ -58,8 +44,8 @@ function Topic({ arn, onChange }: { arn: string; onChange: () => void }) {
   return (
     <section className="agent" aria-label={lastPart(arn)}>
       <header>
-        <div><h2>{lastPart(arn)}</h2><p className="hint key">{arn}</p></div>
-        <button onClick={() => setDialog('delete')}>Delete topic</button>
+        <div><h2>{lastPart(arn)}</h2><Arn text={arn} /></div>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete topic</button>
       </header>
       <div className="inline"><h3>Subscriptions</h3><button onClick={() => setDialog('subscribe')}>Add subscription</button></div>
       {subs.length === 0 ? <p className="hint">Nobody gets these messages yet.</p> : (
@@ -83,7 +69,7 @@ function Topic({ arn, onChange }: { arn: string; onChange: () => void }) {
         ))}</tbody></table></div>
       )}
       {dialog === 'subscribe' && <Subscribe arn={arn} fifo={fifo} onClose={() => setDialog('')} onDone={load} />}
-      {dialog === 'delete' && <Dialog danger title={`Delete ${lastPart(arn)}?`} action="Delete topic" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteTopic(arn); onChange(); go('sns') }}>
+      {dialog === 'delete' && <Dialog danger title={`Delete ${lastPart(arn)}?`} action="Delete topic" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteTopic(arn); onChange() }}>
         <p>Its subscriptions are deleted too.</p>
       </Dialog>}
     </section>

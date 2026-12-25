@@ -11,8 +11,8 @@ import * as Control from '@aws-sdk/client-bedrock-agentcore-control'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const folder = mkdtempSync(join(tmpdir(), 'homecloud-agentcore-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const folder = mkdtempSync(join(tmpdir(), 'stuntstack-agentcore-'))
 let proc, web, url, control, data
 const roleArn = 'arn:aws:iam::000000000000:role/x'
 

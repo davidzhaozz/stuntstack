@@ -133,7 +133,7 @@ impl Ecs {
                 let lasting = v["efsVolumeConfiguration"]["fileSystemId"].as_str().map(|f| format!("{f}{}", v["efsVolumeConfiguration"]["rootDirectory"].as_str().unwrap_or("/")))
                     .or_else(|| (v["dockerVolumeConfiguration"]["scope"] == "shared").then(|| name.to_string()));
                 let clean = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect::<String>();
-                let disk = match &lasting { Some(l) => format!("homecloud-kept-{}", clean(l)), None => format!("homecloud-{}-{}", &id[..12], clean(name)) };
+                let disk = match &lasting { Some(l) => format!("stuntstack-kept-{}", clean(l)), None => format!("stuntstack-{}-{}", &id[..12], clean(name)) };
                 // Only volumes that end with the task carry our label, since labelled ones are cleared away.
                 docker.create_volume(&disk, lasting.is_none().then(|| self.containers.labels("volume", id))).await.map_err(failed)?;
                 if lasting.is_none() { live.volumes.push(disk.clone()); }
@@ -178,7 +178,7 @@ impl Ecs {
                 for s in list(&c["systemControls"]).filter(|s| text(s, "namespace").starts_with("net.")) { host["Sysctls"][text(s, "namespace")] = s["value"].clone(); }
             }
             let spec = json!({"Image": PAUSE, "Labels": self.containers.labels("task", id), "ExposedPorts": open, "HostConfig": host, "NetworkingConfig": {"EndpointsConfig": {&network: {"Aliases": aliases.concat()}}}});
-            let p = self.containers.create(format!("homecloud-ecs-{}-network", &id[..12]), spec).await.map_err(failed)?;
+            let p = self.containers.create(format!("stuntstack-ecs-{}-network", &id[..12]), spec).await.map_err(failed)?;
             live.pause = Some(p.clone());
             docker.start(&p).await.map_err(|e| failed(format!("ResourceInitializationError: {e}")))?;
             let i = docker.inspect_started(&p).await.map_err(failed)?;
@@ -352,7 +352,7 @@ impl Ecs {
     async fn begin(self: &Arc<Self>, arn: &str, t: &Value, n: usize, live: &mut Live, disks: &BTreeMap<String, String>, network: &str, aliases: &[String], (shared, link, ports): (bool, &Link, &(dyn Fn(&Value) -> (Value, Value) + Sync))) -> std::result::Result<(), End> {
         let docker = &self.containers.docker;
         let (id, def) = (last(arn), &t["Definition"]);
-        let docker_name = |name: &str| format!("homecloud-ecs-{}-{name}", &id[..12]);
+        let docker_name = |name: &str| format!("stuntstack-ecs-{}-{name}", &id[..12]);
         let c = &live.all[n].spec;
         let name = text(c, "name").to_string();
         let cant = |e: String| failed(format!("CannotStartContainerError: {e}"));
@@ -527,7 +527,7 @@ impl Ecs {
         self.note(arn, |t| { t["lastStatus"] = json!("DEPROVISIONING"); t["executionStoppedAt"] = seconds(); });
         // Log readers get a moment to finish before the containers go.
         tokio::time::sleep(Duration::from_millis(150)).await;
-        for id in docker.labelled(&format!("homecloud.task={}", last(arn))).await.unwrap_or_default() {
+        for id in docker.labelled(&format!("stuntstack.task={}", last(arn))).await.unwrap_or_default() {
             let _ = docker.remove(&id).await;
         }
         for v in &live.volumes { let _ = docker.remove_volume(v).await; }

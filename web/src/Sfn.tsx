@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import * as api from './api'
 import { draw, type Flow } from './flow'
-import { Browse, Copy, Dialog, day, lastPart, message, open, usePoll } from './ui'
+import { Arn, Browse, Code, Copy, Dialog, day, lastPart, message, open, usePoll } from './ui'
 
 const sample = JSON.stringify({
   StartAt: 'Check order',
@@ -18,7 +18,7 @@ const pretty = (s?: string) => { try { return JSON.stringify(JSON.parse(s ?? '')
 
 export const Sfn = ({ name }: { name: string }) => (
   <Browse title="State machines" path="states" chosen={name} list={api.listMachines} idOf={m => m.name} label={m => m.name} note={m => (m.type === 'EXPRESS' ? 'Express' : 'Standard')}
-    create="Create" onCreate={(close, reload) => <Edit onClose={close} onDone={n => { reload(); open('states', n) }} />} empty="No state machines yet. A state machine is a workflow: steps that call functions and services in order." choose="Choose a state machine to see its steps and run it.">
+    create="Create" onCreate={(close, reload) => <Edit onClose={close} onDone={n => { reload(); open('states', n) }} />} empty="No state machines yet. A state machine is a workflow: steps that call functions and services in order.">
     {(m, reload) => <View m={m} reload={reload} />}
   </Browse>
 )
@@ -50,10 +50,10 @@ function View({ m, reload }: { m: api.Machine; reload: () => void }) {
   return (
     <section className="agent" aria-label={m.name}>
       <header>
-        <div><h2>{m.name}</h2><p className="hint key">{m.stateMachineArn}</p></div>
+        <div><h2>{m.name}</h2><Arn text={m.stateMachineArn} /></div>
         <button className="primary" onClick={() => setDialog('start')}>Start execution</button>
         <button onClick={() => setDialog('edit')} disabled={!full}>Change</button>
-        <button onClick={() => setDialog('delete')}>Delete</button>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete</button>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       {picked ? <Run key={picked} arn={picked} pick={setPicked} /> : full?.definition && <Graph definition={full.definition} />}
@@ -153,8 +153,8 @@ function Run({ arn, pick }: { arn: string; pick: (arn: string) => void }) {
       {(e.error || e.cause) && <p className="error">{[e.error, e.cause].filter(Boolean).join(': ')}</p>}
       <Graph definition={e.definition} done={all} chosen={step?.name} pick={n => setChosen(all.filter(s => s.name === n).pop()!.id)} />
       <div className="pair">
-        <div><strong>Input</strong><pre>{pretty(e.input)}</pre></div>
-        {e.output !== undefined && <div><strong>Output</strong><pre>{pretty(e.output)}</pre></div>}
+        <div><strong>Input</strong><Code text={e.input ?? ''} /></div>
+        {e.output !== undefined && <div><strong>Output</strong><Code text={e.output} /></div>}
       </div>
       <div className="scrollx"><table className="plain"><thead><tr><th>Step</th><th>Status</th><th>Type</th><th>Took</th></tr></thead>
         <tbody>{all.slice(0, 200).map(s => <tr key={s.id} className={s === step ? 'selected' : undefined}><td><button className="crumb" aria-pressed={s === step} onClick={() => setChosen(s.id)}>{s.name}</button></td><td className={tone(s.status)}>{words[s.status]}</td><td>{s.type}</td><td>{took(s.from, s.to)}</td></tr>)}</tbody></table></div>
@@ -173,8 +173,8 @@ function StepView({ s, pick }: { s: Step; pick: (arn: string) => void }) {
     <section className="result" aria-label={`Step ${s.name}`}>
       <h3>{s.name}</h3>
       <div className="pair">
-        <div><strong>Input</strong><pre>{pretty(s.input)}</pre></div>
-        {s.output !== undefined && <div><strong>Output</strong><pre>{pretty(s.output)}</pre></div>}
+        <div><strong>Input</strong><Code text={s.input ?? ''} /></div>
+        {s.output !== undefined && <div><strong>Output</strong><Code text={s.output} /></div>}
         {s.variables && <div><strong>Variables set</strong><pre>{Object.entries(s.variables).map(([k, v]) => `${k} = ${v}`).join('\n')}</pre></div>}
       </div>
       {!!s.events.length && <ul className="events">{s.events.map(e => {

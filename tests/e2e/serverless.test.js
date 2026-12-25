@@ -13,9 +13,9 @@ import { ApiGatewayManagementApiClient, GoneException, PostToConnectionCommand }
 import { BatchGetTracesCommand, GetTraceSummariesCommand, XRayClient } from '@aws-sdk/client-xray'
 import { CreateQueueCommand, ReceiveMessageCommand, SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
 const skip = spawnSync('docker', ['info']).status !== 0 && 'needs Docker'
-const data = mkdtempSync(join(tmpdir(), 'homecloud-fn-'))
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-fn-'))
 let proc, options, endpoint, lambda
 before(async () => {
   proc = spawn(BIN, ['--port', '0', '--data-dir', data], { stdio: ['ignore', 'pipe', 'inherit'] })

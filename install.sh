@@ -24,7 +24,7 @@ step() { printf '\n== %s\n' "$*"; }
 die() { printf '\nInstall stopped: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-with='' provider='' url='' model='' profile='' region='' yes='' open_page=1 uninstall='' port="${HOMECLOUD_PORT:-4566}"
+with='' provider='' url='' model='' profile='' region='' yes='' open_page=1 uninstall='' port="${STUNTSTACK_PORT:-4566}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --provider|--ollama-url|--model|--aws-profile|--aws-region|--port|--with)
@@ -44,7 +44,7 @@ done
 case "$provider" in ''|ollama|bedrock) ;; *) die "--provider must be ollama or bedrock" ;; esac
 case "$port" in *[!0-9]*|'') die "--port must be a number" ;; esac
 [ -n "$yes" ] || [ -t 0 ] || die "there is no terminal to ask questions in; add --yes"
-export HOMECLOUD_PORT=$port
+export STUNTSTACK_PORT=$port
 
 # ask VARIABLE "Question" default
 ask() {
@@ -117,7 +117,7 @@ start_docker() {
   fi
   docker_ready && return
   say "Using sudo for Docker this time. To avoid that, run: sudo usermod -aG docker $(id -un), then log in again."
-  docker() { sudo --preserve-env=HOMECLOUD_PORT,HOMECLOUD_SEED,HOMECLOUD_SEED_DIR,COMPOSE_PROJECT_NAME,COMPOSE_FILE,COMPOSE_PROFILES,HOME docker "$@"; }
+  docker() { sudo --preserve-env=STUNTSTACK_PORT,STUNTSTACK_SEED,STUNTSTACK_SEED_DIR,COMPOSE_PROJECT_NAME,COMPOSE_FILE,COMPOSE_PROFILES,HOME docker "$@"; }
   wait_for_docker || die "Docker did not start. Check with: sudo systemctl status docker"
 }
 
@@ -171,7 +171,7 @@ total() { printf '%s\n' "$ADDONS" | awk -F'|' -v c="$1" -v pick=",$2," 'index(pi
 missing_addons() {
   local name image out=''
   for name in ${1//,/ }; do
-    image=$(COMPOSE_PROFILES='' compose --profile "$name" config --images | grep -v '^homecloud:' || true)
+    image=$(COMPOSE_PROFILES='' compose --profile "$name" config --images | grep -v '^stuntstack:' || true)
     docker image inspect "$image" >/dev/null 2>&1 || out="${out:+$out,}$name"
   done
   printf '%s' "$out"
@@ -224,13 +224,13 @@ save_env
 say "Add-ons: ${addons:-none}"
 
 # Another program may already use the X-Ray port. Our own container using it is fine.
-if [ -z "${HOMECLOUD_XRAY_PORT:-}" ] && ! compose port homecloud 2000 >/dev/null 2>&1 && (exec 3<>/dev/tcp/127.0.0.1/2000) 2>/dev/null; then
-  export HOMECLOUD_XRAY_PORT=12000
+if [ -z "${STUNTSTACK_XRAY_PORT:-}" ] && ! compose port stuntstack 2000 >/dev/null 2>&1 && (exec 3<>/dev/tcp/127.0.0.1/2000) 2>/dev/null; then
+  export STUNTSTACK_XRAY_PORT=12000
   say "Port 2000 is in use, so X-Ray traces from your computer go to port 12000: export AWS_XRAY_DAEMON_ADDRESS=127.0.0.1:12000"
 fi
 
 step "Building and starting (the first time takes a few minutes)"
-compose build --quiet homecloud
+compose build --quiet stuntstack
 for name in $addon_names; do
   # Stop add-ons that are no longer wanted. Their data is kept in case they come back.
   case ",$addons," in *",$name,"*) ;; *) compose --profile "$name" rm --stop --force "$name" >/dev/null 2>&1 || true ;; esac
@@ -341,7 +341,7 @@ if [ -z "$keep" ]; then
   if [ "$provider" = bedrock ]; then wanted=$base_files:compose.bedrock.yaml; else wanted=$base_files; fi
   if [ "$wanted" != "$COMPOSE_FILE" ]; then
     export COMPOSE_FILE=$wanted; save_env
-    compose up -d --wait --wait-timeout 120 >/dev/null 2>&1 || die "it did not restart. See: docker compose logs homecloud"
+    compose up -d --wait --wait-timeout 120 >/dev/null 2>&1 || die "it did not restart. See: docker compose logs stuntstack"
   fi
   change="{\"provider\":\"$provider\""
   if [ "$provider" = bedrock ]; then change="$change,\"aws_profile\":$(nullable "$profile"),\"aws_region\":$(nullable "$region")}"

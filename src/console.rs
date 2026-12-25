@@ -51,12 +51,12 @@ fn file(path: &str) -> Response<Body> {
 
 /// Optional servers from compose.yaml: name, port inside Docker, port variable and default, address.
 const ADDONS: &[(&str, u16, &str, &str, &str)] = &[
-    ("kafka", 9092, "HOMECLOUD_KAFKA_PORT", "19092", "{}"),
-    ("opensearch", 9200, "HOMECLOUD_OPENSEARCH_PORT", "19200", "http://{}"),
-    ("postgres", 5432, "HOMECLOUD_POSTGRES_PORT", "15432", "postgresql://test:test@{}/app"),
-    ("mysql", 3306, "HOMECLOUD_MYSQL_PORT", "13306", "mysql://test:test@{}/app"),
-    ("valkey", 6379, "HOMECLOUD_VALKEY_PORT", "16379", "redis://{}"),
-    ("rabbitmq", 5672, "HOMECLOUD_RABBITMQ_PORT", "25672", "amqp://test:test@{}"),
+    ("kafka", 9092, "STUNTSTACK_KAFKA_PORT", "19092", "{}"),
+    ("opensearch", 9200, "STUNTSTACK_OPENSEARCH_PORT", "19200", "http://{}"),
+    ("postgres", 5432, "STUNTSTACK_POSTGRES_PORT", "15432", "postgresql://test:test@{}/app"),
+    ("mysql", 3306, "STUNTSTACK_MYSQL_PORT", "13306", "mysql://test:test@{}/app"),
+    ("valkey", 6379, "STUNTSTACK_VALKEY_PORT", "16379", "redis://{}"),
+    ("rabbitmq", 5672, "STUNTSTACK_RABBITMQ_PORT", "25672", "amqp://test:test@{}"),
 ];
 
 async fn addons(in_container: bool) -> Value {
@@ -89,6 +89,7 @@ pub async fn handle(app: &App, req: Request<Body>) -> Response<Body> {
     let body = to_bytes(req.into_body(), 1 << 20).await.unwrap_or_default();
     let bad = |e: String| reply(400, json!({"error": e}));
     match (method, api) {
+        (Method::GET, "calls") => reply(200, app.calls.list()),
         (Method::GET, "model/calls") => reply(200, json!(model.calls())),
         (Method::GET, "agentcore/sessions") => reply(200, agents.session_list()),
         (Method::POST, "agentcore/logs") => {

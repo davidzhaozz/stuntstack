@@ -1,35 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import * as api from './api'
-import { Dialog, Link, go, message, when } from './ui'
+import { Arn, Browse, Dialog, go, message, when } from './ui'
 
 const redriveOf = (q: api.Queue): { deadLetterTargetArn: string; maxReceiveCount: string | number } | null =>
   q.attributes.RedrivePolicy ? JSON.parse(q.attributes.RedrivePolicy) : null
 
-export function Sqs({ name }: { name: string }) {
-  const [queues, setQueues] = useState<api.Queue[] | null>(null)
-  const [error, setError] = useState('')
-  const [creating, setCreating] = useState(false)
-  const load = useCallback(() => api.listQueues().then(q => { setQueues(q); setError('') }, e => setError(message(e))), [])
-  useEffect(() => { load(); const t = setInterval(load, 2000); return () => clearInterval(t) }, [load])
-  const queue = queues?.find(q => q.name === name)
-  return (
-    <div className="split">
-      <section className="buckets" aria-label="Queues">
-        <header><h1>Queues</h1><button className="primary" onClick={() => setCreating(true)}>Create queue</button></header>
-        {error && <p className="error" role="alert">{error}</p>}
-        {queues?.length === 0 && <p className="hint">No queues yet. Create one here or from your code.</p>}
-        <ul>{queues?.map(q => (
-          <li key={q.url}><Link to={`sqs/${q.name}`} aria-current={q.name === name ? 'page' : undefined}>
-            <strong>{q.name}</strong><span>{q.attributes.ApproximateNumberOfMessages} ready, {q.attributes.ApproximateNumberOfMessagesNotVisible} in flight</span>
-          </Link></li>
-        ))}</ul>
-      </section>
-      {queue ? <Detail key={queue.url} queue={queue} queues={queues!} onChange={load} />
-        : <section className="blank"><p>{name && queues ? 'This queue does not exist.' : 'Choose a queue to see its messages.'}</p></section>}
-      {creating && <Settings queues={queues ?? []} onClose={() => setCreating(false)} onSave={async (n, a) => { await api.createQueue(n, a); await load(); go(`sqs/${n}`) }} />}
-    </div>
-  )
-}
+export const Sqs = ({ name }: { name: string }) => (
+  <Browse title="Queues" path="sqs" chosen={name} list={api.listQueues} idOf={q => q.name} label={q => q.name} note={q => `${q.attributes.ApproximateNumberOfMessages} ready, ${q.attributes.ApproximateNumberOfMessagesNotVisible} in flight`}
+    create="Create queue" onCreate={(close, reload, queues) => <Settings queues={queues} onClose={close} onSave={async (n, a) => { await api.createQueue(n, a); reload(); go(`sqs/${n}`) }} />} empty="A queue holds messages until your code is ready to work on them. You have none yet.">
+    {(q, reload, queues) => <Detail queue={q} queues={queues} onChange={reload} />}
+  </Browse>
+)
 
 function Settings({ queue, queues, onClose, onSave }: { queue?: api.Queue; queues: api.Queue[]; onClose: () => void; onSave: (name: string, attributes: Record<string, string>) => Promise<unknown> }) {
   const old = queue && redriveOf(queue)
@@ -87,10 +68,10 @@ function Detail({ queue, queues, onChange }: { queue: api.Queue; queues: api.Que
   return (
     <section className="agent" aria-label={queue.name}>
       <header>
-        <div><h2>{queue.name}</h2><p className="hint key">{queue.url}</p></div>
+        <div><h2>{queue.name}</h2><Arn text={queue.url} /></div>
         <button onClick={() => setDialog('edit')}>Change settings</button>
         <button onClick={() => setDialog('purge')}>Delete all messages</button>
-        <button onClick={() => setDialog('delete')}>Delete queue</button>
+        <button className="remove" onClick={() => setDialog('delete')}>Delete queue</button>
       </header>
       <p>Received messages stay hidden for {a.VisibilityTimeout} seconds.{redrive && ` After ${redrive.maxReceiveCount} tries they move to ${redrive.deadLetterTargetArn.split(':').pop()}.`}</p>
       <form onSubmit={send}>
@@ -115,7 +96,7 @@ function Detail({ queue, queues, onChange }: { queue: api.Queue; queues: api.Que
       {dialog === 'purge' && <Dialog danger title={`Delete all messages in ${queue.name}?`} action="Delete all messages" onClose={() => setDialog('')} onSubmit={async () => { await api.purgeQueue(queue.url); refresh() }}>
         <p>Messages being worked on are deleted too. This cannot be undone.</p>
       </Dialog>}
-      {dialog === 'delete' && <Dialog danger title={`Delete ${queue.name}?`} action="Delete queue" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteQueue(queue.url); onChange(); go('sqs') }}>
+      {dialog === 'delete' && <Dialog danger title={`Delete ${queue.name}?`} action="Delete queue" onClose={() => setDialog('')} onSubmit={async () => { await api.deleteQueue(queue.url); onChange() }}>
         <p>Its messages are deleted too. This cannot be undone.</p>
       </Dialog>}
     </section>

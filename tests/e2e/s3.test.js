@@ -12,8 +12,8 @@ import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const data = mkdtempSync(join(tmpdir(), 'homecloud-test-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-test-'))
 const credentials = { accessKeyId: 'test', secretAccessKey: 'test' }
 let proc, endpoint, s3
 

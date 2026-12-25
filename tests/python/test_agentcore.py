@@ -6,7 +6,7 @@ import pytest
 from botocore.exceptions import ClientError
 from conftest import client
 
-IMAGE = "homecloud-test-agent:latest"
+IMAGE = "stuntstack-test-agent:latest"
 pytestmark = pytest.mark.skipif(subprocess.run(["docker", "info"], capture_output=True).returncode != 0, reason="needs Docker")
 
 
@@ -44,7 +44,7 @@ def invoke(cloud, arn, payload={}, **kw):
 
 
 def containers(name):
-    return subprocess.run(["docker", "ps", "-aq", "--filter", f"label=homecloud.agent={name}"], capture_output=True, text=True).stdout.split()
+    return subprocess.run(["docker", "ps", "-aq", "--filter", f"label=stuntstack.agent={name}"], capture_output=True, text=True).stdout.split()
 
 
 def test_sessions_keep_their_own_container(cloud):

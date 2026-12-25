@@ -9,7 +9,7 @@ const SESSION: &str = "sts-session";
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 fn mark(b: &[u8]) -> u16 {
-    let d = Sha256::digest([b"homecloud", b].concat());
+    let d = Sha256::digest([b"stuntstack", b].concat());
     u16::from_be_bytes([d[0], d[1]]) & 0x0fff
 }
 

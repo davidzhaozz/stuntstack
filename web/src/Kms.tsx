@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import * as api from './api'
-import { Browse, Copy, Dialog, day, message, open } from './ui'
+import { Arn, Browse, Copy, Dialog, day, message, open } from './ui'
 
 const purposes: Record<string, [string, string]> = { ENCRYPT_DECRYPT: ['Encrypt and decrypt', 'SYMMETRIC_DEFAULT'], SIGN_VERIFY: ['Sign and verify', 'ECC_NIST_P256'], GENERATE_VERIFY_MAC: ['Message authentication codes', 'HMAC_256'] }
 const states: Record<string, string> = { Enabled: 'Ready', Disabled: 'Turned off', PendingDeletion: 'Waiting to be deleted' }
@@ -9,7 +9,7 @@ const nameOf = (k: api.Key) => k.aliases[0]?.replace('alias/', '') ?? k.KeyId
 
 export const Kms = ({ id }: { id: string }) => (
   <Browse title="Keys" path="kms" chosen={id} list={api.listKeys} idOf={k => k.KeyId} label={nameOf} note={k => `${purposes[k.KeyUsage][0]}. ${states[k.KeyState]}`}
-    create="Create key" onCreate={(close, reload) => <Create onClose={close} onDone={k => { reload(); open('kms', k) }} />} empty="No keys yet. Create one here or from your code." choose="Choose a key to use or change it.">
+    create="Create key" onCreate={(close, reload) => <Create onClose={close} onDone={k => { reload(); open('kms', k) }} />} empty="No keys yet. Create one here or from your code.">
     {(k, reload) => <KeyView k={k} reload={reload} />}
   </Browse>
 )
@@ -37,10 +37,10 @@ function KeyView({ k, reload }: { k: api.Key; reload: () => void }) {
   return (
     <section className="agent" aria-label={nameOf(k)}>
       <header>
-        <div><h2>{nameOf(k)}</h2><p className="hint key">{k.Arn}</p></div>
+        <div><h2>{nameOf(k)}</h2><Arn text={k.Arn} /></div>
         {k.KeyManager === 'CUSTOMER' && (k.KeyState === 'PendingDeletion' ? <button onClick={() => change('CancelKeyDeletion')}>Keep this key</button> : <>
           <button onClick={() => change(k.KeyState === 'Enabled' ? 'DisableKey' : 'EnableKey')}>{k.KeyState === 'Enabled' ? 'Turn off' : 'Turn on'}</button>
-          <button onClick={() => setDeleting(true)}>Delete key</button></>)}
+          <button className="remove" onClick={() => setDeleting(true)}>Delete key</button></>)}
       </header>
       <p>{purposes[k.KeyUsage][0]}, {k.KeySpec}. {k.KeyState === 'PendingDeletion' ? `It will be deleted ${day(k.DeletionDate!)}.` : `${states[k.KeyState]}.`}{k.KeyManager === 'AWS' && ' Other services here use it when you do not choose a key.'}</p>
       {k.Description && <p className="hint">{k.Description}</p>}

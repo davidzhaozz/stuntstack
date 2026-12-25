@@ -916,43 +916,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "homecloud"
-version = "0.1.0"
-dependencies = [
- "aws-config",
- "aws-credential-types",
- "aws-lc-rs",
- "aws-sigv4",
- "axum",
- "base64 0.22.1",
- "bytes",
- "crc-fast",
- "futures-util",
- "hex",
- "httpdate",
- "hyper",
- "hyper-util",
- "md-5",
- "percent-encoding",
- "regex-lite",
- "reqwest",
- "roxmltree",
- "rusqlite",
- "rust-embed",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha1 0.11.0",
- "sha2 0.11.3",
- "tar",
- "time",
- "tokio",
- "tokio-util",
- "uuid",
- "zip",
-]
-
-[[package]]
 name = "http"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1986,6 +1949,43 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stuntstack"
+version = "0.1.0"
+dependencies = [
+ "aws-config",
+ "aws-credential-types",
+ "aws-lc-rs",
+ "aws-sigv4",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "crc-fast",
+ "futures-util",
+ "hex",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "md-5",
+ "percent-encoding",
+ "regex-lite",
+ "reqwest",
+ "roxmltree",
+ "rusqlite",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "tar",
+ "time",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "zip",
+]
 
 [[package]]
 name = "subtle"

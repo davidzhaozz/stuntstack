@@ -241,9 +241,9 @@ def test_custom_runtime(make, call):
 def test_container_image(aws, call, tmp_path):
     (tmp_path / "app.py").write_text("def handler(e, c): return 'from an image'")
     (tmp_path / "Dockerfile").write_text('FROM public.ecr.aws/lambda/python:3.13\nCOPY app.py ${LAMBDA_TASK_ROOT}\nCMD ["app.handler"]\n')
-    subprocess.run(["docker", "build", "-q", "-t", "homecloud-test-lambda", str(tmp_path)], check=True, capture_output=True)
+    subprocess.run(["docker", "build", "-q", "-t", "stuntstack-test-lambda", str(tmp_path)], check=True, capture_output=True)
     name = f"image-{uuid.uuid4().hex[:6]}"
-    aws("lambda").create_function(FunctionName=name, Code={"ImageUri": "homecloud-test-lambda"}, PackageType="Image", Role=ROLE, Timeout=20)
+    aws("lambda").create_function(FunctionName=name, Code={"ImageUri": "stuntstack-test-lambda"}, PackageType="Image", Role=ROLE, Timeout=20)
     aws("lambda").get_waiter("function_active_v2").wait(FunctionName=name)
     assert call(name)[1] == "from an image"
 
@@ -390,7 +390,7 @@ def test_refusals(make, fn, aws):
 def test_delete_removes_containers(make, call, aws):
     f = make()
     call(f)
-    running = lambda: subprocess.run(["docker", "ps", "-q", "--filter", f"label=homecloud.function={f}"], capture_output=True, text=True).stdout.split()
+    running = lambda: subprocess.run(["docker", "ps", "-q", "--filter", f"label=stuntstack.function={f}"], capture_output=True, text=True).stdout.split()
     assert len(running()) == 1
     aws("lambda").delete_function(FunctionName=f)
     until(lambda: not running())

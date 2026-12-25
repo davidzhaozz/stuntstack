@@ -112,7 +112,7 @@ print("done")
     assert {k: m[k] for k in ("file", "side", "pw", "level", "color", "me")} == {"file": "seeded", "side": "hi /x ", "pw": "pw1", "level": "debug", "color": "blue", "me": "app"}
     assert m["task"][1] == 3 and "assumed-role/fn/" in m["who"]
     assert logs(aws, arn, "app") == ["done"] and logs(aws, arn, "side") == ["serving"]
-    left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=homecloud.task={arn.split('/')[-1]}"], capture_output=True, text=True).stdout
+    left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=stuntstack.task={arn.split('/')[-1]}"], capture_output=True, text=True).stdout
     assert left == ""
 
 
@@ -132,7 +132,7 @@ def test_run_and_stop(aws):
             time.sleep(0.1)
     assert answer == b"hi /here "
     assert aws("ecs").list_tasks(cluster="main", startedBy="me")["taskArns"] == [arn]
-    fails("NotImplemented", "docker exec -it homecloud-ecs-", aws("ecs").execute_command, cluster="main", task=arn, command="sh", interactive=True)
+    fails("NotImplemented", "docker exec -it stuntstack-ecs-", aws("ecs").execute_command, cluster="main", task=arn, command="sh", interactive=True)
     aws("ecs").stop_task(cluster="main", task=arn, reason="enough")
     t = end(aws, arn)
     assert (t["stopCode"], t["stoppedReason"], t["containers"][0]["exitCode"]) == ("UserInitiated", "enough", 0)

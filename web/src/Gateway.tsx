@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import * as api from './api'
-import { tidy } from './Lambda'
-import { Browse, Copy, Dialog, message, usePoll } from './ui'
+import { Browse, Code, Copy, Dialog, message, usePoll } from './ui'
 
 export const Gateway = ({ id }: { id: string }) => (
   <Browse title="APIs" path="apigateway" chosen={id} list={api.listApis} idOf={a => a.id} label={a => a.name} note={a => `${a.kind} API`}
-    empty="No APIs yet. Create one from your code, the AWS CLI or CDK." choose="Choose an API to see its routes and try them.">
+    empty="No APIs yet. Create one from your code, the AWS CLI or CDK.">
     {(a, reload) => <View a={a} reload={reload} />}
   </Browse>
 )
@@ -34,7 +33,7 @@ function View({ a, reload }: { a: api.HttpApi; reload: () => void }) {
     <section className="agent" aria-label={a.name}>
       <header>
         <div><h2>{a.name}</h2><p className="hint">{a.kind} API {a.id}</p></div>
-        <button onClick={() => setDeleting(true)}>Delete API</button>
+        <button className="remove" onClick={() => setDeleting(true)}>Delete API</button>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       {detail && !detail.stages.length && <p>This API has no stage yet, so it cannot be called. Deploy it to a stage first.</p>}
@@ -48,7 +47,7 @@ function View({ a, reload }: { a: api.HttpApi; reload: () => void }) {
         </div>
         {method !== 'GET' && method !== 'HEAD' && <label>Body<textarea rows={4} value={body} onChange={e => setBody(e.target.value)} spellCheck={false} placeholder="{}" /></label>}
       </form>}
-      {got && <div role="status" className="result"><p className={got.status < 400 ? 'good' : 'error'}>Status {got.status}</p><pre>{tidy(got.body)}</pre><details><summary>Headers</summary><pre>{got.headers}</pre></details></div>}
+      {got && <div role="status" className="result"><p className={got.status < 400 ? 'good' : 'error'}>Status {got.status}</p><Code text={got.body} /><details><summary>Headers</summary><pre>{got.headers}</pre></details></div>}
       <h3>Routes</h3>
       {detail && (detail.routes.length ? <div className="scrollx"><table className="plain"><thead><tr><th>Route</th><th>Goes to</th><th>Access</th></tr></thead><tbody>
         {detail.routes.map(r => <tr key={`${r.method} ${r.path}`}><td>{r.path.startsWith('/') && a.kind !== 'WebSocket' ? <button className="row" onClick={() => { setPath(r.path); setMethod(r.method === 'ANY' || r.method === 'OPTIONS' ? 'GET' : r.method) }}><strong>{r.method}</strong> {r.path}</button> : r.path}</td><td>{r.to}</td><td>{r.access}</td></tr>)}

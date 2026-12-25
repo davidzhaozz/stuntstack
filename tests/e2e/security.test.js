@@ -11,8 +11,8 @@ import { CreateSecretCommand, GetSecretValueCommand, ResourceNotFoundException, 
 import { GetParameterCommand, ParameterNotFound, PutParameterCommand, SSMClient } from '@aws-sdk/client-ssm'
 import { AssumeRoleCommand, GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const data = mkdtempSync(join(tmpdir(), 'homecloud-security-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-security-'))
 let proc, options
 before(async () => {
   proc = spawn(BIN, ['--port', '0', '--data-dir', data], { stdio: ['ignore', 'pipe', 'inherit'] })

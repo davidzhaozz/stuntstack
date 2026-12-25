@@ -66,7 +66,7 @@ impl Containers {
                 id
             }
         };
-        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("homecloud.instance={instance}"), in_container, port, xray_port, making: Default::default(), closing: Default::default(), creating: Default::default() }))
+        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("stuntstack.instance={instance}"), in_container, port, xray_port, making: Default::default(), closing: Default::default(), creating: Default::default() }))
     }
 
     /// Removes every container this emulator started, including any left by a crash.
@@ -97,7 +97,7 @@ impl Containers {
     }
 
     fn network_name(&self) -> String {
-        format!("homecloud-{}", &self.label[self.label.len() - 12..])
+        format!("stuntstack-{}", &self.label[self.label.len() - 12..])
     }
 
     /// A network where tasks can find each other by name.
@@ -110,7 +110,7 @@ impl Containers {
 
     pub fn labels(&self, kind: &str, name: &str) -> Value {
         let (label, value) = self.label.split_once('=').unwrap();
-        let kind = format!("homecloud.{kind}");
+        let kind = format!("stuntstack.{kind}");
         json!({label: value, kind: name})
     }
 
@@ -127,7 +127,7 @@ impl Containers {
         let mut settings = json!({"NanoCpus": 2_000_000_000u64, "Init": true});
         let inside = self.port.to_string();
         // The port on this computer, which compose.yaml may map to another one in the container.
-        let ports = [inside.clone(), std::env::var("HOMECLOUD_PUBLIC_PORT").ok().filter(|p| !p.is_empty()).unwrap_or(inside)];
+        let ports = [inside.clone(), std::env::var("STUNTSTACK_PUBLIC_PORT").ok().filter(|p| !p.is_empty()).unwrap_or(inside)];
         if self.in_container {
             // An IP address, because SDKs put bucket names in front of host names.
             let (network, host) = self.own_network().await?;

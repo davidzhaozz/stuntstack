@@ -1,7 +1,7 @@
-use homecloud::{Config, serve};
+use stuntstack::{Config, serve};
 use std::{net::SocketAddr, path::PathBuf, process::exit};
 
-const USAGE: &str = "Usage: homecloud [--host 127.0.0.1] [--port 4566] [--data-dir ./data] [--seed FILE] [--allow-origin URL]...
+const USAGE: &str = "Usage: stuntstack [--host 127.0.0.1] [--port 4566] [--data-dir ./data] [--seed FILE] [--allow-origin URL]...
 
   --host          Address to listen on. The emulator does not check credentials,
                   so anything other than 127.0.0.1 exposes it to your network.

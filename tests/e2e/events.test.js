@@ -13,8 +13,8 @@ import { DescribeRuleCommand, EventBridgeClient, PutEventsCommand, PutRuleComman
 import { ConditionalCheckFailedException, CreateTableCommand, DynamoDBClient, TransactionCanceledException } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb'
 
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const data = mkdtempSync(join(tmpdir(), 'homecloud-events-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-events-'))
 let proc, options
 before(async () => {
   proc = spawn(BIN, ['--port', '0', '--data-dir', data], { stdio: ['ignore', 'pipe', 'inherit'] })

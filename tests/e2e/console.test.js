@@ -10,8 +10,8 @@ import { chromium } from 'playwright-core'
 
 import { CreateServiceCommand, ECSClient } from '@aws-sdk/client-ecs'
 import { CreateListenerCommand, CreateLoadBalancerCommand, CreateTargetGroupCommand, ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2'
-const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
-const data = mkdtempSync(join(tmpdir(), 'homecloud-ui-'))
+const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/stuntstack', import.meta.url).pathname
+const data = mkdtempSync(join(tmpdir(), 'stuntstack-ui-'))
 const shots = process.env.SHOTS
 let proc, browser, page, base
 const problems = []
@@ -31,8 +31,7 @@ const file = (name, body) => ({ name, mimeType: 'text/plain', buffer: Buffer.fro
 test('manage a bucket from start to finish', async () => {
   await page.goto(base)
   assert.match(page.url(), /_console\/$/)
-  await page.getByRole('heading', { name: 'Connect your application' }).waitFor()
-  await shot('connect')
+  await page.getByRole('heading', { name: 'Everything running here' }).waitFor()
   await page.getByRole('link', { name: 'S3', exact: true }).click()
   await button('Create bucket').first().click()
   await page.getByLabel('Name').fill('Bad_Name')
@@ -70,6 +69,48 @@ test('manage a bucket from start to finish', async () => {
   await page.getByRole('dialog').getByRole('button', { name: 'Delete bucket' }).click()
   await page.getByText('is not empty').waitFor()
   await button('Cancel').click()
+})
+
+test('see calls arrive, and find things by name', async () => {
+  const call = (service, target, body) => fetch(base, { method: 'POST', headers: { authorization: `AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/${service}/aws4_request, SignedHeaders=host, Signature=0`, 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': target }, body: JSON.stringify(body) })
+  await page.goto(`${base}/_console/connect`)
+  await page.getByText('Waiting for the first call.').waitFor()
+  await shot('connect')
+  await page.goto(base)
+  await page.getByText('Waiting for the first call.').waitFor()
+  await call('sqs', 'AmazonSQS.CreateQueue', { QueueName: 'orders' })
+  for (let i = 0; i < 3; i++) await call('sqs', 'AmazonSQS.ReceiveMessage', { QueueUrl: `${base}/000000000000/orders` })
+  await call('dynamodb', 'DynamoDB_20120810.GetItem', { TableName: 'nowhere', Key: { id: { S: '1' } } })
+  await fetch(base, { method: 'POST', headers: { authorization: 'AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/sns/aws4_request, SignedHeaders=host, Signature=0', 'content-type': 'application/x-www-form-urlencoded' }, body: 'Action=ListTopics&Version=2010-03-31' })
+  const feed = page.getByLabel('Calls from your code')
+  await feed.getByRole('link', { name: 'CreateQueue' }).waitFor()
+  await feed.getByText('3 times').waitFor()
+  await feed.getByText('ListTopics').waitFor()
+  await feed.getByText(/resource not found/i).waitFor()
+  await page.getByRole('main').getByRole('link', { name: /SQS.*1 queue/ }).waitFor()
+  await shot('home')
+  await button('Failed').click()
+  await feed.getByText('CreateQueue').waitFor({ state: 'detached' })
+  // What this page asks for itself is not your code's doing.
+  assert.equal((await (await fetch(`${base}/_console/api/calls`)).json()).total, 6)
+
+  await page.keyboard.press('Control+k')
+  const find = page.getByRole('dialog').getByRole('combobox')
+  await find.fill('file')
+  await page.getByRole('option', { name: /^S3/ }).waitFor()
+  await find.fill('ord')
+  await page.getByRole('option', { name: /orders/ }).waitFor()
+  await shot('find')
+  await page.keyboard.press('Enter')
+  await page.getByRole('heading', { name: 'orders' }).waitFor()
+  assert.match(page.url(), /sqs\/orders$/)
+  await page.getByLabel('Colors').selectOption('dark')
+  await page.goto(base)
+  await feed.getByRole('link', { name: 'CreateQueue' }).waitFor()
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('main')).backgroundColor), 'rgb(24, 31, 43)')
+  await shot('home-dark')
+  await page.getByLabel('Colors').selectOption('light dark')
+  await call('sqs', 'AmazonSQS.DeleteQueue', { QueueUrl: `${base}/000000000000/orders` })
 })
 
 test('model settings', async () => {
@@ -111,7 +152,8 @@ test('create a queue, send a message and see it', async () => {
   await page.getByText('The queue is empty.').waitFor()
   await button('Delete queue').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete queue' }).click()
-  await page.getByText('Choose a queue').waitFor()
+  await page.getByRole('heading', { name: 'ui-jobs', exact: true }).waitFor({ state: 'detached' })
+  await page.getByRole('heading', { name: 'ui-dlq', exact: true }).waitFor()
 })
 
 test('send an event through a rule and a topic to a queue', async () => {
@@ -171,7 +213,7 @@ test('create a table, then add, edit, find and delete items', async () => {
   await page.getByText('No items have this partition key.').waitFor()
   await button('Delete table').click()
   await dialog.getByRole('button', { name: 'Delete table' }).click()
-  await page.getByText('Choose a table').waitFor()
+  await page.getByText('You have none yet.').waitFor()
 })
 
 test('secrets, parameters, keys and roles', async () => {
@@ -206,6 +248,7 @@ test('secrets, parameters, keys and roles', async () => {
   await button('Create key').click()
   await page.getByLabel('Alias, optional').fill('ui-key')
   await confirm('Create key')
+  await page.getByRole('heading', { name: 'ui-key' }).waitFor()
   await page.getByLabel('Text', { exact: true }).fill('héllo')
   await button('Encrypt text').click()
   await button('Copy').waitFor()
@@ -241,11 +284,11 @@ test('chat with a model and see the call', async () => {
 })
 
 test('create, run and delete an agent', { skip: spawnSync('docker', ['info']).status !== 0 && 'needs Docker' }, async () => {
-  spawnSync('docker', ['build', '-q', '-t', 'homecloud-test-agent:latest', new URL('../python/agent', import.meta.url).pathname])
+  spawnSync('docker', ['build', '-q', '-t', 'stuntstack-test-agent:latest', new URL('../python/agent', import.meta.url).pathname])
   await page.goto(`${base}/_console/agentcore`)
   await button('Create agent').click()
   await page.getByLabel('Name', { exact: true }).fill('ui_agent')
-  await page.getByLabel('Container image').fill('homecloud-test-agent:latest')
+  await page.getByLabel('Container image').fill('stuntstack-test-agent:latest')
   await page.getByLabel('Environment variables').fill('COLOR=teal')
   await page.getByRole('dialog').getByRole('button', { name: 'Create agent' }).click()
   await button('Run agent').click()
@@ -290,7 +333,7 @@ test('create a function, run it, read its log, call it through an API and see th
     return r.json()
   }
   const uri = 'arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:ui-fn/invocations'
-  const { id, rootResourceId } = await aws('apigateway', 'POST', '/restapis', { name: 'shop' })
+  const { id, rootResourceId } = await aws('apigateway', 'POST', '/restapis', { name: 'shop', exact: true })
   const pets = await aws('apigateway', 'POST', `/restapis/${id}/resources/${rootResourceId}`, { pathPart: 'pets' })
   await aws('apigateway', 'PUT', `/restapis/${id}/resources/${pets.id}/methods/GET`, { authorizationType: 'NONE' })
   await aws('apigateway', 'PUT', `/restapis/${id}/resources/${pets.id}/methods/GET/integration`, { type: 'AWS_PROXY', httpMethod: 'POST', uri })
@@ -317,7 +360,8 @@ test('create a function, run it, read its log, call it through an API and see th
   await page.goto(`${base}/_console/apigateway/${id}`)
   await button('Delete API').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete API' }).click()
-  await page.getByText('This no longer exists.').waitFor()
+  await page.getByRole('heading', { name: 'shop', exact: true }).waitFor({ state: 'detached' })
+  await page.getByRole('heading', { name: 'web', exact: true }).waitFor()
   await page.goto(`${base}/_console/lambda/ui-fn`)
   await button('Delete function').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete function' }).click()
@@ -342,7 +386,7 @@ test('run a task with a sidecar, then a service behind a load balancer', { skip:
   await page.getByText('helper saw it').waitFor({ timeout: 60000 })
   const open = await page.getByRole('link', { name: 'Port 8080' }).getAttribute('href')
   assert.equal(await (await fetch(open)).text(), 'welcome\n')
-  await page.getByText('docker exec -it homecloud-ecs-').waitFor()
+  await page.getByText('docker exec -it stuntstack-ecs-').waitFor()
   await button('Stop task').click()
   await page.getByText('Stopped in the web interface').waitFor()
 
@@ -489,12 +533,18 @@ test('memory, gateway and identity of agents', async () => {
 
 test('fits a phone, with no script errors', async () => {
   await page.setViewportSize({ width: 390, height: 800 })
-  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui', 'states/orders', 'memory', 'gateways', 'identity']) {
+  for (const p of ['', 'connect', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui', 'states/orders', 'memory', 'gateways', 'identity']) {
     await page.goto(`${base}/_console/${p}`)
     await page.locator('h1').first().waitFor()
     // Look inside the first thing in a list, too.
     if (['memory', 'gateways'].includes(p)) { await page.locator('.buckets li a').first().click(); await page.locator('.agent h2').waitFor() }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${p} scrolls sideways`)
   }
+  await page.goto(base)
+  await button('Menu').click()
+  await page.getByRole('link', { name: 'DynamoDB', exact: true }).click()
+  await page.getByText('You have none yet.').waitFor()
+  assert.equal(await button('Menu').getAttribute('aria-expanded'), 'false')
+  await shot('phone')
   assert.deepEqual(problems, [])
 })

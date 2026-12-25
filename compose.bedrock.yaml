@@ -1,5 +1,5 @@
 # Added by install.sh only when AWS Bedrock is chosen, so it can sign in with your profile.
 services:
-  homecloud:
+  stuntstack:
     volumes:
       - ${HOME}/.aws:/root/.aws:ro

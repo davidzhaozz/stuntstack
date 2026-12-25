@@ -1,8 +1,8 @@
-# Homecloud
+# Stuntstack
 
 A local emulator compatible with AWS APIs, written in Rust. Point the AWS SDK at it and develop without an AWS account.
 
-"Homecloud" is a working name. This project is not affiliated with or endorsed by Amazon Web Services.
+Think of it as a stunt double for your cloud stack: it takes the falls while you build. This project is not affiliated with or endorsed by Amazon Web Services.
 
 ## Install
 
@@ -24,6 +24,10 @@ export AWS_SECRET_ACCESS_KEY=test
 ```
 
 Current AWS SDKs read these, so code needs no changes.
+
+## The web interface
+
+Open <http://127.0.0.1:4566/>. The home page shows what you have in each service and the latest calls your code made, with the reason when one failed. Press Cmd+K or Ctrl+K to find any service, bucket, queue or function by name. Only names of calls are kept there, not what was sent, and only until the emulator stops.
 
 ## What works
 
@@ -136,7 +140,7 @@ bash install.sh --with kafka,opensearch
 `seed/seed.json` lists buckets and files to create at startup. Existing ones are never changed. To use a project's own file:
 
 ```sh
-HOMECLOUD_SEED_DIR=/path/to/project/seed bash install.sh
+STUNTSTACK_SEED_DIR=/path/to/project/seed bash install.sh
 ```
 
 ## Develop
