@@ -427,3 +427,47 @@ export const listTraces = async (FilterExpression: string): Promise<TraceSummary
 }
 export const getTrace = async (id: string): Promise<Segment[]> =>
   ((await xray('/Traces', { TraceIds: [id] })).Traces[0]?.Segments ?? []).map((s: { Document: string }) => JSON.parse(s.Document))
+
+export type Cluster = { clusterArn: string; clusterName: string; runningTasksCount: number; pendingTasksCount: number }
+export type Service = { serviceArn: string; serviceName: string; status: string; desiredCount: number; runningCount: number; taskDefinition: string; loadBalancers: { targetGroupArn: string }[]; deployments: { id: string; status: string; rolloutState: string; taskDefinition: string; runningCount: number; desiredCount: number }[]; events: { id: string; createdAt: number; message: string }[] }
+export type Container = { name: string; image: string; lastStatus: string; healthStatus: string; exitCode?: number; reason?: string; networkBindings: { containerPort: number; hostPort: number }[] }
+export type Task = { taskArn: string; taskDefinitionArn: string; group: string; lastStatus: string; desiredStatus: string; healthStatus: string; createdAt: number; stoppedReason?: string; launchType: string; containers: Container[] }
+const ecs = json('ecs', 'AmazonEC2ContainerServiceV20141113')
+const some = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size))
+export const listClusters = async (): Promise<Cluster[]> => {
+  const { clusterArns } = await ecs('ListClusters')
+  return clusterArns.length ? (await ecs('DescribeClusters', { clusters: clusterArns })).clusters : []
+}
+export const listServices = async (cluster: string): Promise<Service[]> => {
+  const { serviceArns } = await ecs('ListServices', { cluster, maxResults: 100 })
+  return (await Promise.all(some(serviceArns, 10).map(services => ecs('DescribeServices', { cluster, services })))).flatMap(r => r.services)
+}
+export const listTasks = async (cluster: string): Promise<Task[]> => {
+  const found = await Promise.all(['RUNNING', 'STOPPED'].map(desiredStatus => ecs('ListTasks', { cluster, desiredStatus })))
+  const arns = found.flatMap(f => f.taskArns)
+  const tasks: Task[] = (await Promise.all(some(arns, 100).map(tasks => ecs('DescribeTasks', { cluster, tasks })))).flatMap(r => r.tasks)
+  return tasks.sort((a, b) => b.createdAt - a.createdAt)
+}
+export const listDefinitions = async (): Promise<string[]> => (await ecs('ListTaskDefinitions', { sort: 'DESC' })).taskDefinitionArns
+export const createCluster = (clusterName: string) => ecs('CreateCluster', { clusterName })
+export const deleteCluster = (cluster: string) => ecs('DeleteCluster', { cluster })
+export const registerDefinition = async (text: string): Promise<string> => (await ecs('RegisterTaskDefinition', JSON.parse(text))).taskDefinition.taskDefinitionArn
+export const runTask = async (cluster: string, taskDefinition: string): Promise<string> => {
+  const { taskDefinition: d } = await ecs('DescribeTaskDefinition', { taskDefinition })
+  const vpc = d.networkMode === 'awsvpc'
+  const r = await ecs('RunTask', { cluster, taskDefinition, launchType: vpc ? 'FARGATE' : 'EC2', ...(vpc && { networkConfiguration: { awsvpcConfiguration: { subnets: ['subnet-local'] } } }) })
+  return r.tasks[0].taskArn
+}
+export const stopTask = (cluster: string, task: string) => ecs('StopTask', { cluster, task, reason: 'Stopped in the web interface' })
+export const changeService = (cluster: string, service: string, change: { desiredCount?: number; forceNewDeployment?: boolean }) => ecs('UpdateService', { cluster, service, ...change })
+export const deleteService = (cluster: string, service: string) => ecs('DeleteService', { cluster, service, force: true })
+export const containerOutput = (task: string, container: string) => local<{ logs: string; docker: string | null }>('ecs/output', 'POST', { task, container })
+
+type Action = { Type: string; TargetGroupArn?: string; ForwardConfig?: { TargetGroups: { TargetGroupArn: string; Weight?: number | string }[] }; RedirectConfig?: { StatusCode: string; Host?: string; Path?: string }; FixedResponseConfig?: { StatusCode: string } }
+type Condition = { Field: string; Values?: string[] } & Record<string, unknown>
+export type Balancer = {
+  arn: string; name: string; dns: string
+  listeners: { port: number; protocol: string; rules: { Priority: string; Conditions: Condition[]; Actions: Action[] }[] }[]
+  groups: { arn: string; name: string; check: string; targets: { id: string; port: number; state: string; why: string; task: string | null }[] }[]
+}
+export const listBalancers = () => local<Balancer[]>('elb')

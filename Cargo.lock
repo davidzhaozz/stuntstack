@@ -930,6 +930,8 @@ dependencies = [
  "futures-util",
  "hex",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "md-5",
  "percent-encoding",
  "regex-lite",

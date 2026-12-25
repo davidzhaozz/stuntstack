@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 
+import { CreateServiceCommand, ECSClient } from '@aws-sdk/client-ecs'
+import { CreateListenerCommand, CreateLoadBalancerCommand, CreateTargetGroupCommand, ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2'
 const BIN = process.env.EMULATOR_BIN ?? new URL('../../target/debug/homecloud', import.meta.url).pathname
 const data = mkdtempSync(join(tmpdir(), 'homecloud-ui-'))
 const shots = process.env.SHOTS
@@ -322,9 +324,56 @@ test('create a function, run it, read its log, call it through an API and see th
   await page.getByText('No functions yet.').waitFor()
 })
 
+test('run a task with a sidecar, then a service behind a load balancer', { skip: spawnSync('docker', ['info']).status !== 0 && 'needs Docker' }, async () => {
+  await page.goto(`${base}/_console/ecs`)
+  await button('Create cluster').click()
+  await page.getByLabel('Name', { exact: true }).fill('ui')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create cluster' }).click()
+  await button('Run a task').click()
+  assert.match(await page.getByLabel('Definition, in JSON').inputValue(), /sidecar/)
+  const image = 'public.ecr.aws/lambda/python:3.13'
+  const part = (name, code, more) => ({ name, image, entryPoint: ['sh', '-c'], command: [code], ...more })
+  await page.getByLabel('Definition, in JSON').fill(JSON.stringify({ family: 'ui', requiresCompatibilities: ['FARGATE'], networkMode: 'awsvpc', cpu: '256', memory: '512', containerDefinitions: [
+    part('app', 'mkdir /tmp/w; cd /tmp/w; echo welcome > index.html; exec python3 -m http.server 8080', { portMappings: [{ containerPort: 8080 }], stopTimeout: 2 }),
+    part('helper', 'until curl -sf http://localhost:8080/; do sleep 0.2; done; echo helper saw it; sleep 300', { essential: false, stopTimeout: 2 }),
+  ] }))
+  await page.getByRole('dialog').getByRole('button', { name: 'Run task' }).click()
+  await button('helper').click()
+  await page.getByText('helper saw it').waitFor({ timeout: 60000 })
+  const open = await page.getByRole('link', { name: 'Port 8080' }).getAttribute('href')
+  assert.equal(await (await fetch(open)).text(), 'welcome\n')
+  await page.getByText('docker exec -it homecloud-ecs-').waitFor()
+  await button('Stop task').click()
+  await page.getByText('Stopped in the web interface').waitFor()
+
+  const options = { endpoint: base, region: 'us-east-1', credentials: { accessKeyId: 'test', secretAccessKey: 'test' } }
+  const elb = new ElasticLoadBalancingV2Client(options), ecs = new ECSClient(options)
+  const { LoadBalancers: [lb] } = await elb.send(new CreateLoadBalancerCommand({ Name: 'ui', Subnets: ['a', 'b'] }))
+  const { TargetGroups: [tg] } = await elb.send(new CreateTargetGroupCommand({ Name: 'ui-web', Protocol: 'HTTP', Port: 8080, VpcId: 'v', TargetType: 'ip' }))
+  await elb.send(new CreateListenerCommand({ LoadBalancerArn: lb.LoadBalancerArn, Protocol: 'HTTP', Port: 80, DefaultActions: [{ Type: 'forward', TargetGroupArn: tg.TargetGroupArn }] }))
+  await ecs.send(new CreateServiceCommand({ cluster: 'ui', serviceName: 'ui-service', taskDefinition: 'ui', desiredCount: 1, launchType: 'FARGATE', networkConfiguration: { awsvpcConfiguration: { subnets: ['a'] } }, loadBalancers: [{ targetGroupArn: tg.TargetGroupArn, containerName: 'app', containerPort: 8080 }] }))
+  await page.getByText('ui-service').first().click()
+  await page.getByText('has reached a steady state').waitFor({ timeout: 60000 })
+  await page.getByLabel('Tasks to run').fill('2')
+  await button('Change').click()
+  await page.getByText('2 of 2 running').waitFor({ timeout: 60000 })
+  assert.ok(await page.locator('.scrollx').evaluateAll(all => all.every(e => e.scrollHeight <= e.clientHeight + 1)), 'a table is cut off')
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ecs.png` })
+  await page.goto(`${base}/_console/elb/ui`)
+  await page.getByText('healthy', { exact: true }).nth(1).waitFor({ timeout: 30000 })
+  await page.getByText('Goes to ui-web').waitFor()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/elb.png` })
+  assert.equal(await (await fetch(`${base}/_elb/ui/`)).text(), 'welcome\n')
+  await page.goto(`${base}/_console/ecs/ui`)
+  await page.getByText('ui-service').first().click()
+  await button('Delete service').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete service' }).click()
+  await page.getByText('0 of 0 running').or(page.getByText('A service keeps a number of tasks running.')).waitFor({ timeout: 30000 })
+})
+
 test('fits a phone, with no script errors', async () => {
   await page.setViewportSize({ width: 390, height: 800 })
-  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray']) {
+  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui']) {
     await page.goto(`${base}/_console/${p}`)
     await page.locator('h1').first().waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${p} scrolls sideways`)

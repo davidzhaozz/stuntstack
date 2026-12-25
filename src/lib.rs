@@ -9,6 +9,8 @@ mod console;
 mod containers;
 mod docker;
 mod dynamo;
+mod ecs;
+mod elb;
 mod error;
 mod events;
 mod eventstream;
@@ -71,6 +73,8 @@ struct App {
     lambda: Arc<lambda::Lambda>,
     xray: Arc<xray::Xray>,
     api: Arc<api::Api>,
+    ecs: Arc<ecs::Ecs>,
+    elb: Arc<elb::Elb>,
 }
 
 /// What the request's SigV4 credential scope says about it.
@@ -155,10 +159,10 @@ struct Site {
 fn site(host: &str, path: &str) -> Option<Site> {
     let mut labels = host.split('.');
     let (id, service) = (labels.next()?, labels.next().unwrap_or(""));
-    if host.split(':').next().is_some_and(|h| h.ends_with(".localhost")) && let Some(kind) = ["lambda-url", "execute-api"].into_iter().find(|k| *k == service) {
+    if host.split(':').next().is_some_and(|h| h.ends_with(".localhost")) && let Some(kind) = ["lambda-url", "execute-api", "elb"].into_iter().find(|k| *k == service) {
         return Some(Site { kind, id: id.into(), path: path.into(), domain: host.into() });
     }
-    let (kind, rest) = path.strip_prefix("/_url/").map(|r| ("lambda-url", r)).or(path.strip_prefix("/_api/").map(|r| ("execute-api", r)))?;
+    let (kind, rest) = path.strip_prefix("/_url/").map(|r| ("lambda-url", r)).or(path.strip_prefix("/_api/").map(|r| ("execute-api", r))).or(path.strip_prefix("/_elb/").map(|r| ("elb", r)))?;
     let (id, rest) = rest.split_once('/').unwrap_or((rest, ""));
     Some(Site { kind, id: id.into(), path: format!("/{rest}"), domain: host.into() })
 }
@@ -179,7 +183,7 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
     // Functions and APIs answer for themselves, including the CORS headers browsers ask about.
     let own = site.is_some();
     let (service, mut res) = if let Some(s) = site {
-        let r = if s.kind == "lambda-url" { app.lambda.serve_url(&s.id, &s.path, &s.domain, req).await } else { app.api.serve(&s.id, &s.path, &s.domain, req).await };
+        let r = if s.kind == "elb" { app.elb.serve(&s.id, &s.path, req).await } else if s.kind == "lambda-url" { app.lambda.serve_url(&s.id, &s.path, &s.domain, req).await } else { app.api.serve(&s.id, &s.path, &s.domain, req).await };
         (s.kind, r)
     } else if blocked {
         let e = AwsError::new(403, "AccessForbidden", "This browser origin or host name is not allowed; see --allow-origin");
@@ -214,7 +218,7 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         let body = serde_json::json!({
             "status": "running",
             "version": env!("CARGO_PKG_VERSION"),
-            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway"],
+            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway", "ecs", "elasticloadbalancing"],
         });
         let res = Response::builder().header("content-type", "application/json");
         return ("health", res.body(Body::from(body.to_string())).unwrap());
@@ -228,6 +232,9 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
     }
     if let Some(name) = path.strip_prefix("/_lambda-code/") {
         return ("lambda", app.lambda.download(name));
+    }
+    if let Some(rest) = path.strip_prefix("/_ecs/v4/") {
+        return ("ecs", app.ecs.metadata(rest));
     }
     let Some(query) = util::parse_form(req.uri().query().unwrap_or("")) else {
         let e = AwsError::new(400, "InvalidURI", "Couldn't parse the specified URI.");
@@ -262,6 +269,8 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         Some("apigateway") => ("apigateway", app.api.handle(req, query, scope.as_ref().unwrap()).await),
         // Sending to a WebSocket client; the connection's ID says which API it belongs to.
         Some("execute-api") if path.contains("/@connections/") => ("execute-api", app.api.manage_socket(&path, req).await),
+        Some("ecs") => ("ecs", app.ecs.handle(req, scope.as_ref().unwrap()).await),
+        Some("elasticloadbalancing") => ("elb", app.elb.handle(req, scope.as_ref().unwrap(), request_id).await),
         Some("xray") => ("xray", app.xray.handle(req).await),
         Some("logs") => ("logs", app.logs.handle(req, scope.as_ref().unwrap()).await),
         Some("kms") => ("kms", app.kms.handle(req, scope.as_ref().unwrap()).await),
@@ -322,6 +331,10 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let lambda = lambda::Lambda::new(&config.data_dir, kv.clone(), s3.clone(), logs.clone(), dynamo.clone(), targets.clone(), containers.clone(), xray.clone(), base.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let own = own::Own::new(&containers);
     let api = api::Api::new(kv.clone(), lambda.clone(), xray.clone(), own.clone(), &containers, &base);
+    let elb = elb::Elb::new(kv.clone(), &containers, &base).map_err(|e| std::io::Error::other(e.message))?;
+    let _ = elb.lambda.set(lambda.clone());
+    let ecs = ecs::Ecs::new(kv.clone(), logs.clone(), s3.clone(), secrets.clone(), ssm.clone(), elb.clone(), targets.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let _ = targets.ecs.set(ecs.clone());
     let _ = (targets.sns.set(sns.clone()), targets.events.set(events.clone()), targets.lambda.set(lambda.clone()), s3.targets.set(targets.clone()));
     tokio::spawn(dynamo.clone().watch());
     // Clear away agents left by a crash before any new ones can start.
@@ -330,8 +343,10 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     tokio::spawn(events.clone().watch());
     tokio::spawn(lambda.clone().watch());
     tokio::spawn(secrets.clone().watch());
+    tokio::spawn(elb.clone().watch());
+    tokio::spawn(ecs.clone().watch());
     println!("Listening on http://{} with data in {}", listener.local_addr()?, config.data_dir.display());
-    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api }));
+    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb }));
     if let Some(d) = daemon {
         tokio::spawn(axum::serve(d, app.clone()).into_future());
     }
@@ -340,7 +355,11 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
         r = axum::serve(listener, app) => r?,
         _ = shutdown() => {}
     }
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), containers.remove_all()).await;
+    containers.closing.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        containers.settled().await;
+        containers.remove_all().await
+    }).await;
     Ok(())
 }
 

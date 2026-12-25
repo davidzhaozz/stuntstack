@@ -11,6 +11,10 @@ pub struct Containers {
     pub port: u16,
     /// Where SDKs send X-Ray segments.
     pub xray_port: u16,
+    making: tokio::sync::Mutex<()>,
+    /// Set when the emulator stops, so nothing new starts and vanished containers are no surprise.
+    pub closing: std::sync::atomic::AtomicBool,
+    creating: Arc<tokio::sync::RwLock<()>>,
 }
 
 /// How a new container is connected, and where it finds this emulator.
@@ -26,7 +30,14 @@ impl Link {
     /// Inside a container, 127.0.0.1 is the container itself. Settings such as queue URLs that
     /// point at this emulator are changed to an address that works there.
     pub fn local(&self, value: &str) -> String {
-        let mut out = value.to_string();
+        // Load balancers, APIs and function URLs have names that only this computer can look up.
+        let named = regex_lite::Regex::new(r"//([a-z0-9-]+)\.(elb|execute-api|lambda-url)\.[a-z0-9-]+\.localhost:(\d+)").unwrap();
+        let mut out = named.replace_all(value, |c: &regex_lite::Captures| {
+            if !self.ports.iter().any(|p| *p == c[3]) {
+                return c[0].to_string();
+            }
+            format!("//{}:{}/_{}/{}", self.host, self.ports[0], match &c[2] { "elb" => "elb", "execute-api" => "api", _ => "url" }, &c[1])
+        }).into_owned();
         for (name, port) in ["127.0.0.1", "localhost"].iter().flat_map(|n| self.ports.iter().map(move |p| (n, p))) {
             let from = format!("//{name}:{port}");
             let to = format!("//{}:{}", self.host, self.ports[0]);
@@ -55,13 +66,46 @@ impl Containers {
                 id
             }
         };
-        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("homecloud.instance={instance}"), in_container, port, xray_port }))
+        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("homecloud.instance={instance}"), in_container, port, xray_port, making: Default::default(), closing: Default::default(), creating: Default::default() }))
     }
 
     /// Removes every container this emulator started, including any left by a crash.
     pub async fn remove_all(&self) {
         let ids = self.docker.labelled(&self.label).await.unwrap_or_default();
         futures_util::future::join_all(ids.iter().map(|id| self.docker.remove(id))).await;
+        for v in self.docker.labelled_volumes(&self.label).await.unwrap_or_default() {
+            let _ = self.docker.remove_volume(&v).await;
+        }
+        let _ = self.docker.remove_network(&self.network_name()).await;
+    }
+
+    /// Creates a named container. If the caller gives up halfway, the work still finishes, and
+    /// `settled` waits for it, so that a cleanup never misses a container.
+    pub async fn create(self: &Arc<Self>, name: String, spec: Value) -> std::result::Result<String, String> {
+        let hold = self.creating.clone().read_owned().await;
+        if self.closing.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("The emulator is stopping".into());
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _hold = hold;
+            me.docker.create_named(&name, spec).await
+        }).await.map_err(|e| e.to_string())?
+    }
+    pub async fn settled(&self) {
+        drop(self.creating.write().await);
+    }
+
+    fn network_name(&self) -> String {
+        format!("homecloud-{}", &self.label[self.label.len() - 12..])
+    }
+
+    /// A network where tasks can find each other by name.
+    pub async fn network(&self) -> std::result::Result<String, String> {
+        let name = self.network_name();
+        let _one = self.making.lock().await;
+        self.docker.ensure_network(&name, self.labels("network", "tasks")).await?;
+        Ok(name)
     }
 
     pub fn labels(&self, kind: &str, name: &str) -> Value {
@@ -104,6 +148,7 @@ mod tests {
     fn local_addresses() {
         let l = Link { network: None, host: "h".into(), settings: json!({}), ports: ["4566".into(), "5000".into()] };
         assert_eq!(l.local("http://127.0.0.1:4566/0/q,http://localhost:5000/x"), "http://h:4566/0/q,http://h:4566/x");
+        assert_eq!(l.local("http://web-1a.elb.us-east-1.localhost:5000/x ws://ab.execute-api.us-east-1.localhost:4566/dev"), "http://h:4566/_elb/web-1a/x ws://h:4566/_api/ab/dev");
         assert_eq!(l.local("http://localhost:45660 http://localhost:3000"), "http://localhost:45660 http://localhost:3000");
     }
 }

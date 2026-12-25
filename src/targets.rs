@@ -9,6 +9,7 @@ pub struct Targets {
     pub sns: OnceLock<Arc<Sns>>,
     pub events: OnceLock<Arc<Events>>,
     pub lambda: OnceLock<Arc<Lambda>>,
+    pub ecs: OnceLock<Arc<crate::ecs::Ecs>>,
 }
 
 #[derive(Default)]
@@ -22,7 +23,7 @@ pub struct Extra<'a> {
 
 impl Targets {
     pub fn new(sqs: Arc<Sqs>) -> Arc<Targets> {
-        Arc::new(Targets { sqs, sns: OnceLock::new(), events: OnceLock::new(), lambda: OnceLock::new() })
+        Arc::new(Targets { sqs, sns: OnceLock::new(), events: OnceLock::new(), lambda: OnceLock::new(), ecs: OnceLock::new() })
     }
 
     pub fn supported(arn: &str) -> bool {

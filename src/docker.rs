@@ -95,6 +95,53 @@ impl Docker {
         Ok(())
     }
 
+    pub async fn has_image(&self, image: &str) -> Result<bool> {
+        Ok(self.send(Method::GET, &format!("/images/{image}/json"), None).await?.0.is_success())
+    }
+    /// Downloads an image, for a certain kind of processor if that matters.
+    pub async fn pull(&self, image: &str, arch: Option<&str>) -> Result<()> {
+        if arch.is_none() {
+            return self.ensure_image(image).await;
+        }
+        self.ensure_platform_or_pull(image, arch.unwrap()).await
+    }
+    async fn ensure_platform_or_pull(&self, image: &str, arch: &str) -> Result<()> {
+        let has_tag = image.contains('@') || image.rsplit('/').next().is_some_and(|n| n.contains(':'));
+        let full = if has_tag { image.to_string() } else { format!("{image}:latest") };
+        let (status, body) = self.send(Method::POST, &format!("/images/create?fromImage={}&platform=linux/{arch}", crate::util::url_encode(&full)), None).await?;
+        let error = body.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice::<Value>(l).ok()).find_map(|l| l["error"].as_str().or(l["message"].as_str()).map(String::from));
+        if status.is_success() && error.is_none() { Ok(()) } else { Err(format!("The image {image} for {arch} could not be downloaded: {}", error.unwrap_or("unknown error".into()))) }
+    }
+
+    pub async fn create_named(&self, name: &str, body: Value) -> Result<String> {
+        let v = self.call(Method::POST, &format!("/containers/create?name={}", crate::util::url_encode(name)), Some(body)).await?;
+        v["Id"].as_str().map(String::from).ok_or("Docker did not return a container ID".into())
+    }
+    /// Asks a container to stop, and forces it after some seconds.
+    pub async fn stop(&self, id: &str, seconds: u64) -> Result<()> {
+        self.call(Method::POST, &format!("/containers/{id}/stop?t={seconds}"), None).await.map(|_| ())
+    }
+    pub async fn create_volume(&self, name: &str, labels: Option<Value>) -> Result<()> {
+        self.call(Method::POST, "/volumes/create", Some(json!({"Name": name, "Labels": labels.unwrap_or(json!({}))}))).await.map(|_| ())
+    }
+    pub async fn remove_volume(&self, name: &str) -> Result<()> {
+        self.call(Method::DELETE, &format!("/volumes/{name}?force=true"), None).await.map(|_| ())
+    }
+    pub async fn labelled_volumes(&self, label: &str) -> Result<Vec<String>> {
+        let v = self.call(Method::GET, &format!("/volumes?filters={}", crate::util::url_encode(&json!({"label": [label]}).to_string())), None).await?;
+        Ok(v["Volumes"].as_array().into_iter().flatten().filter_map(|c| c["Name"].as_str().map(String::from)).collect())
+    }
+    /// Makes a network if there is none with this name.
+    pub async fn ensure_network(&self, name: &str, labels: Value) -> Result<()> {
+        if self.send(Method::GET, &format!("/networks/{name}"), None).await?.0.is_success() {
+            return Ok(());
+        }
+        self.call(Method::POST, "/networks/create", Some(json!({"Name": name, "Driver": "bridge", "Labels": labels}))).await.map(|_| ())
+    }
+    pub async fn remove_network(&self, name: &str) -> Result<()> {
+        self.call(Method::DELETE, &format!("/networks/{name}"), None).await.map(|_| ())
+    }
+
     pub async fn create(&self, body: Value) -> Result<String> {
         let v = self.call(Method::POST, "/containers/create", Some(body)).await?;
         v["Id"].as_str().map(String::from).ok_or("Docker did not return a container ID".into())
@@ -104,6 +151,18 @@ impl Docker {
     }
     pub async fn inspect(&self, id: &str) -> Result<Value> {
         self.call(Method::GET, &format!("/containers/{id}/json"), None).await
+    }
+    /// Looks at a container that was just started. Docker can take a moment to choose its ports.
+    pub async fn inspect_started(&self, id: &str) -> Result<Value> {
+        for _ in 0..60 {
+            let i = self.inspect(id).await?;
+            let open = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+            if i["State"]["Running"] != true || i["HostConfig"]["PortBindings"].as_object().into_iter().flatten().all(|(k, _)| open(&i["NetworkSettings"]["Ports"][k])) {
+                return Ok(i);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err("Docker did not publish the container's ports".into())
     }
     pub async fn remove(&self, id: &str) -> Result<()> {
         self.call(Method::DELETE, &format!("/containers/{id}?force=true&v=true"), None).await.map(|_| ())
@@ -128,14 +187,24 @@ impl Docker {
         Ok(self.call(Method::POST, &format!("/containers/{id}/wait"), None).await?["StatusCode"].as_i64().unwrap_or(0))
     }
     /// Passes on each line a container prints, until it stops.
-    pub async fn follow(&self, id: &str, mut line: impl FnMut(String)) -> Result<()> {
+    pub async fn follow(&self, id: &str, line: impl FnMut(String)) -> Result<()> {
+        self.follow_from(id, "0", line).await
+    }
+    /// The same, for what was printed after a time in seconds.
+    pub async fn follow_from(&self, id: &str, since: &str, mut line: impl FnMut(String)) -> Result<()> {
         use futures_util::StreamExt;
         let Some(client) = &self.client else { return Err("Docker was not found".into()) };
-        let r = client.get(format!("http://docker/containers/{id}/logs?stdout=1&stderr=1&follow=1")).send().await.map_err(|e| e.to_string())?;
+        let r = client.get(format!("http://docker/containers/{id}/logs?stdout=1&stderr=1&follow=1&since={since}")).send().await.map_err(|e| e.to_string())?;
+        // With a terminal, Docker sends the text as it is. Otherwise each piece says which output it is from.
+        let whole = r.headers().get("content-type").is_some_and(|t| t.as_bytes().ends_with(b"raw-stream"));
         let (mut raw, mut body) = (vec![], r.bytes_stream());
         // One unfinished line for each of standard output and error.
         let mut parts: [Vec<u8>; 3] = Default::default();
         while let Some(Ok(b)) = body.next().await {
+            if whole {
+                raw.extend_from_slice(&[1, 0, 0, 0]);
+                raw.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            }
             raw.extend_from_slice(&b);
             while raw.len() >= 8 {
                 let n = u32::from_be_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;

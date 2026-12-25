@@ -98,6 +98,17 @@ pub async fn handle(app: &App, req: Request<Body>) -> Response<Body> {
                 Err(e) => bad(e),
             }
         }
+        (Method::POST, "ecs/output") => {
+            let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+            match app.ecs.output(v["task"].as_str().unwrap_or(""), v["container"].as_str().unwrap_or("")).await {
+                Ok(o) => reply(200, o),
+                Err(e) => bad(e),
+            }
+        }
+        (Method::GET, "elb") => match app.elb.overview() {
+            Ok(v) => reply(200, v),
+            Err(e) => bad(e.message),
+        },
         (Method::GET, "lambda/status") => reply(200, app.lambda.status()),
         (Method::GET, "apigateway/recent") => reply(200, app.api.recent.list()),
         (Method::GET, "sns/recent") => reply(200, app.sns.recent.list()),

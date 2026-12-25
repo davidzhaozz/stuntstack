@@ -77,6 +77,10 @@ impl Logs {
         self.kv.put(STREAM, &format!("{group} {name}"), &json!({"group": group, "name": name, "created": now_ms(), "first": null, "last": null, "stored": null}))
     }
 
+    pub fn has(&self, region: &str, account: &str, group: &str) -> bool {
+        self.kv.get(GROUP, &Self::arn(region, account, group)).is_ok_and(|g| g.is_some())
+    }
+
     /// Writes lines for a service here, creating the group and stream if needed.
     pub fn write(&self, region: &str, account: &str, group: &str, stream: &str, lines: &[(i64, String)]) {
         let arn = Self::arn(region, account, group);

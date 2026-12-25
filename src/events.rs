@@ -275,7 +275,11 @@ impl Events {
                 let new = input["Targets"].as_array().filter(|t| !t.is_empty()).ok_or_else(|| invalid("Parameter Targets is required."))?;
                 for t in new {
                     let (id, to) = (need(t, "Id")?, need(t, "Arn")?);
-                    if !Targets::supported(to) {
+                    if to.contains(":ecs:") {
+                        if t["EcsParameters"]["TaskDefinitionArn"].is_null() {
+                            return Err(invalid(format!("Parameter EcsParameters must be specified for target: {id}.")));
+                        }
+                    } else if !Targets::supported(to) {
                         return Err(AwsError::not_implemented(format!("Sending events to {to}")));
                     }
                     if ["Input", "InputPath", "InputTransformer"].iter().filter(|k| !t[**k].is_null()).count() > 1 {
@@ -440,6 +444,11 @@ impl Events {
                     self.recent.delivered(id, to, Some(rule), None);
                     self.put(to, event, hops + 1);
                     continue;
+                }
+            } else if to.contains(":ecs:") {
+                match self.targets.ecs.get() {
+                    Some(e) => e.from_event(to, &t["EcsParameters"], &body, &format!("events-rule/{rule}").chars().take(36).collect::<String>()).map_err(|e| e.message),
+                    None => Err("ECS has not started yet".into()),
                 }
             } else {
                 self.targets.send(to, &body, Extra { group: t["SqsParameters"]["MessageGroupId"].as_str(), ..Default::default() })

@@ -23,7 +23,7 @@ CLOSE = {
     "apigatewaymanagementapi": ("Built", "Our own code", ""),
     "apigateway": ("Built", "Our own code", "REST APIs; mapping templates cover common uses; throttling and caching are not applied"),
     "xray": ("Built", "Our own code", "Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph"),
-    "ecs": (4, "Docker containers", "Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks; no real autoscaling or VPC isolation"),
+    "ecs": ("Built", "Docker containers", "Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks, services; no autoscaling or VPC isolation"),
     "ecr": (4, "A local image registry", "No vulnerability scanning"),
     "stepfunctions": (5, "Our own workflow engine", "Standard and Express, JSONPath and JSONata"),
     "scheduler": (5, "Our own code", ""),
@@ -46,7 +46,7 @@ PARTIAL = {
     "bedrock-agentcore-control": ("Started", "Runtime and endpoints work. Stage 6: Memory, Gateway, Identity, tools", "Policy, registry and payment features are not covered"),
     "iam": ("Built", "Users, roles and policies are stored", "Permissions are not enforced at first; an optional check for common policies could follow"),
     "cloudwatch": (7, "Metrics and alarms", "No anomaly detection; dashboards are stored only"),
-    "elbv2": (4, "Local proxy for HTTP routing", "Network load balancers are simplified"),
+    "elbv2": ("Built", "Our own HTTP proxy", "Application load balancers only"),
     "application-autoscaling": (4, "Settings are stored", "Nothing scales by itself"),
     "cognito-idp": (7, "Sign-up, sign-in and real tokens", "Hosted login page, social login and advanced security are limited"),
     "cognito-identity": (7, "Issues local credentials", ""),
@@ -118,8 +118,8 @@ CANNOT = {
         "ds ds-data pca-connector-ad pca-connector-scep",
 }
 STAGES = [
-    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime"),
-    (4, "ECS and Fargate with sidecars"),
+    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime"),
+    (4, "A local image registry (ECR)"),
     (5, "Step Functions, EventBridge Scheduler and Pipes"),
     (6, "The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser"),
     (7, "Databases, caches, sign-in, email, and CloudWatch metrics"),
@@ -165,7 +165,7 @@ This sorts all {total} services in the AWS SDK (botocore {botocore.__version__},
 | Cannot copy | {len(cannot)} | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | {len(unsorted)} | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 

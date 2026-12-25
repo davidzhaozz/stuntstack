@@ -10,12 +10,12 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Cannot copy | 237 | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | 28 | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 
-- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime
-- **Stage 4:** ECS and Fargate with sidecars
+- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime
+- **Stage 4:** A local image registry (ECR)
 - **Stage 5:** Step Functions, EventBridge Scheduler and Pipes
 - **Stage 6:** The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser
 - **Stage 7:** Databases, caches, sign-in, email, and CloudWatch metrics
@@ -41,7 +41,7 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | ApiGatewayManagementApi | Built | Our own code |  |
 | API Gateway | Built | Our own code | REST APIs; mapping templates cover common uses; throttling and caching are not applied |
 | XRay | Built | Our own code | Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph |
-| ECS | 4 | Docker containers | Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks; no real autoscaling or VPC isolation |
+| ECS | Built | Docker containers | Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks, services; no autoscaling or VPC isolation |
 | ECR | 4 | A local image registry | No vulnerability scanning |
 | Step Functions | 5 | Our own workflow engine | Standard and Express, JSONPath and JSONata |
 | Scheduler | 5 | Our own code |  |
@@ -62,11 +62,11 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Service | Stage | How it works here | What to know |
 |---|---|---|---|
 | IAM | Built | Users, roles and policies are stored | Permissions are not enforced at first; an optional check for common policies could follow |
+| Elastic Load Balancing v2 | Built | Our own HTTP proxy | Application load balancers only |
 | Bedrock Runtime | Started | Ollama, or real Bedrock if chosen | Local models answer differently from Claude; images and guardrails are limited |
 | Bedrock | Started | Lists the models that are set up | No fine-tuning, provisioned capacity or evaluations |
 | Bedrock AgentCore | Started | Runtime works: your agent container, one per session. Stage 6: Memory, Identity, Code Interpreter, Browser | Containers isolate less than AWS's microVMs; long-term memory results differ; payments, evaluations and A/B tests are not covered |
 | Bedrock AgentCore Control | Started | Runtime and endpoints work. Stage 6: Memory, Gateway, Identity, tools | Policy, registry and payment features are not covered |
-| Elastic Load Balancing v2 | 4 | Local proxy for HTTP routing | Network load balancers are simplified |
 | Application Auto Scaling | 4 | Settings are stored | Nothing scales by itself |
 | CloudWatch | 7 | Metrics and alarms | No anomaly detection; dashboards are stored only |
 | Cognito Identity Provider | 7 | Sign-up, sign-in and real tokens | Hosted login page, social login and advanced security are limited |

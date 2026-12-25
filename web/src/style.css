@@ -136,7 +136,7 @@ textarea { font: 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; c
 .scrollx { overflow-x: auto; }
 .plain th { background: none; }
 .plain td, .plain td:first-child, .plain th { padding: 6px 16px 6px 0; }
-.agent { background: var(--paper); overflow: auto; padding: 16px 20px 40px; display: grid; gap: 14px; align-content: start; min-width: 0; }
+.agent { background: var(--paper); overflow: auto; padding: 16px 20px 40px; display: grid; gap: 14px; align-content: start; grid-auto-rows: max-content; min-width: 0; }
 .agent > header { display: flex; gap: 10px; align-items: start; flex-wrap: wrap; }
 .agent > header div { flex: 1; min-width: 200px; }
 .agent form { display: grid; gap: 14px; }
@@ -179,3 +179,8 @@ form.inline select, form.inline button { flex: none; width: auto; }
 .track i { position: absolute; top: 0; height: 100%; min-width: 3px; background: #3c8290; border-radius: 2px; }
 .track i.bad { background: var(--red); }
 .took { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.service { border-top: 1px solid var(--line); padding: 10px 0 0; }
+.service > * + * { margin-top: 10px; }
+.count { grid-template-columns: auto 5.5rem !important; align-items: center; }
+.count input { width: 5.5rem !important; }
+.events li { padding: 3px 0; font-size: 14px; }

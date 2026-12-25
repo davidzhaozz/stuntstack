@@ -8,6 +8,8 @@ authors = ["David Zhao"]
 description = "A local emulator compatible with AWS APIs, for development and testing"
 
 [dependencies]
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
 aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "sso", "credentials-process"] }
 aws-credential-types = "1"
 aws-sigv4 = "1"
