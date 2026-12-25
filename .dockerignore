@@ -5,3 +5,5 @@
 !web
 web/node_modules
 web/dist
+!LICENSE
+!THIRD_PARTY.md

@@ -1,33 +1,175 @@
 # Stuntstack
 
-A local emulator compatible with AWS APIs, written in Rust. Point the AWS SDK at it and develop without an AWS account.
+**Develop for AWS on your own computer. Free for everyone, including companies.**
 
-Think of it as a stunt double for your cloud stack: it takes the falls while you build. This project is not affiliated with or endorsed by Amazon Web Services.
+Stuntstack is a local emulator compatible with 19 AWS services, written in Rust. Your code uses the normal AWS SDK, in any language, and needs no AWS account.
+
+Think of it as a stunt double for your cloud stack: it takes the falls while you build.
+
+![The home page: every service, what you have in it, and the latest calls from your code](docs/home.png)
+
+- **Free, also at work.** MIT license: no paid plan, no sign-up, no license key, no limit on people or computers. Every feature is in this repository.
+- **Real behavior.** Lambda, Fargate and agents run as real containers, with sidecars, triggers, retries and logs.
+- **Your code stays the same.** Set a few environment variables; there is nothing to change before you deploy to AWS.
+- **A page for every service.** Look inside queues, run functions, watch workflows, follow traces.
+- **AI included.** Bedrock and AgentCore calls are answered by a local model in Ollama, or by real Bedrock if you prefer.
+
+**Contents:** [Free for commercial use](#free-for-commercial-use) · [Install](#install) · [First program](#first-program) · [The web interface](#the-web-interface) · [AI models](#ai-models) · [Everyday commands](#everyday-commands) · [Problems](#problems) · [What works](#what-works) · [Differences from AWS](#differences-from-aws) · [Add-ons](#add-ons) · [Develop](#develop)
+
+## Free for commercial use
+
+You may use Stuntstack at work, on every developer's computer and in your build pipeline, change it, and ship it inside your own product. The only condition of the [MIT license](LICENSE) is to keep its copyright notice. There is no paid edition.
+
+How that compares with LocalStack, the best-known tool of this kind:
+
+| | Stuntstack | LocalStack |
+|---|---|---|
+| Use at a company | Free | Paid plan, from $39 per license a month |
+| ECS and Fargate, load balancers, HTTP and WebSocket APIs | Free | Paid plan |
+| X-Ray, Bedrock | Free | Ultimate plan, $89 per license a month |
+| Keeps your data after a restart | Free | Paid plan |
+| Number of AWS services | 19 | Many more, CloudFormation among them |
+| Maturity | New | In wide use for years |
+
+From LocalStack's [pricing](https://www.localstack.cloud/pricing) and [licensing](https://docs.localstack.cloud/aws/licensing/) pages, read on December 25, 2026, with yearly billing. Its free Hobby plan is for non-commercial use. If you need the services that only LocalStack has, it is the better choice.
 
 ## Install
 
+You need macOS or Linux, and Git. On Windows, use WSL 2 (not tested yet).
+
 ```sh
+git clone https://github.com/davidzhaozz/stuntstack.git
+cd stuntstack
 bash install.sh
 ```
 
-This installs Docker if it is missing, starts it, builds and starts the emulator, asks whether agents should use Ollama or AWS Bedrock, and opens the web interface at <http://127.0.0.1:4566/_console/>. Run it again to update or change settings. See `bash install.sh --help` for unattended use and `--uninstall`.
+The installer:
 
-macOS and Linux are supported. On Windows, use WSL 2 (not tested yet).
+1. installs Docker if it is missing, and starts it
+2. builds and starts Stuntstack; the first build takes a few minutes
+3. asks where AI models should run: Ollama on your computer (the default) or your AWS Bedrock account
+4. offers [add-ons](#add-ons) such as Kafka or PostgreSQL, and says how much disk space they need. The default is none
+5. adds a profile called `local` to the AWS CLI, if you have it
+6. opens the web interface at <http://127.0.0.1:4566>
 
-## Connect your code
+To install without questions: `bash install.sh --yes`. All options: `bash install.sh --help`.
+
+## First program
+
+Set these in the terminal, or in the environment settings of your project. They work for every AWS SDK from 2024 or later.
 
 ```sh
 export AWS_ENDPOINT_URL=http://127.0.0.1:4566
 export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
 export AWS_ACCESS_KEY_ID=test
 export AWS_SECRET_ACCESS_KEY=test
+unset AWS_PROFILE
 ```
 
-Current AWS SDKs read these, so code needs no changes.
+**Python** (`pip install boto3`)
+
+```python
+import boto3
+
+s3 = boto3.client("s3")
+s3.create_bucket(Bucket="photos")
+s3.put_object(Bucket="photos", Key="hello.txt", Body=b"Hello")
+print(s3.get_object(Bucket="photos", Key="hello.txt")["Body"].read())
+```
+
+**TypeScript** (`npm install @aws-sdk/client-sqs`)
+
+```typescript
+import { SQS } from '@aws-sdk/client-sqs'
+
+const sqs = new SQS({})
+const { QueueUrl } = await sqs.createQueue({ QueueName: 'jobs' })
+await sqs.sendMessage({ QueueUrl, MessageBody: 'hello' })
+const { Messages } = await sqs.receiveMessage({ QueueUrl })
+console.log(Messages?.[0].Body)
+```
+
+**AWS CLI**
+
+```sh
+aws --profile local s3 ls
+```
+
+**From a container of your own**, join Stuntstack's network and use its name as the address:
+
+```sh
+docker run --network stuntstack_default -e AWS_ENDPOINT_URL=http://stuntstack:4566 -e AWS_REGION=us-east-1 -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test my-image
+```
+
+**Back to real AWS:** open a new terminal, or `unset AWS_ENDPOINT_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY`. Your code does not change.
+
+CloudFormation is not built yet, so CDK, SAM and similar tools cannot deploy here. Create what you need with the SDK, the CLI or a [starting data](#starting-data) file.
 
 ## The web interface
 
-Open <http://127.0.0.1:4566/>. The home page shows what you have in each service and the latest calls your code made, with the reason when one failed. Press Cmd+K or Ctrl+K to find any service, bucket, queue or function by name. Only names of calls are kept there, not what was sent, and only until the emulator stops.
+| | |
+|---|---|
+| ![A workflow while it runs](docs/workflow.png) Step Functions: watch a workflow run | ![A function with its result and log](docs/lambda.png) Lambda: run a function, see its result and log |
+| ![A Fargate task with its sidecar](docs/fargate.png) Fargate: a task and its sidecar, as real containers | ![The timeline of one request](docs/trace.png) X-Ray: where the time of a request went |
+
+Open <http://127.0.0.1:4566>. Every service has a page where you can look at things, create them and try them.
+
+- **Home** shows what you have, and the latest calls your code made. A call that failed shows the reason.
+- **Cmd+K** or **Ctrl+K** finds any service, bucket, queue or function by name.
+- A page with nothing in it yet shows Python and TypeScript code to get started.
+
+The list of calls holds only their names, not what was sent, and is gone when Stuntstack stops.
+
+## AI models
+
+Bedrock, agents and AgentCore Memory need a model. With [Ollama](https://ollama.com):
+
+```sh
+ollama pull qwen3:4b
+bash install.sh
+```
+
+Choose Ollama and the model. You can change both later on the Models page, which also tests whether the model can use tools. Your code keeps asking for its normal Bedrock model ID; the local model answers.
+
+To use real Bedrock, choose it in the installer and name an AWS profile. Only model calls go to AWS, and they cost money. Your keys are not stored.
+
+[examples/python-agent](examples/python-agent) is a small agent built with AWS's AgentCore SDK and Strands that reads files from S3.
+
+## Everyday commands
+
+Run these in the `stuntstack` folder.
+
+| To | Run |
+|---|---|
+| Stop | `docker compose stop` |
+| Start again, with your data | `docker compose start` |
+| See its log | `docker compose logs -f stuntstack` |
+| Update | `git pull && bash install.sh` |
+| Change models, add-ons or the port | `bash install.sh`, or for example `bash install.sh --port 4600` |
+| Delete all data and start fresh | `docker compose down --volumes && bash install.sh` |
+| Remove it | `bash install.sh --uninstall` |
+
+Your data stays until you delete it, also after a restart or an update. If you chose another port, give `--port` again each time you run the installer.
+
+### Starting data
+
+`seed/seed.json` lists buckets, files, queues, tables and secrets to create at startup. Existing ones are never changed. To use a project's own file:
+
+```sh
+STUNTSTACK_SEED_DIR=/path/to/project/seed bash install.sh
+```
+
+## Problems
+
+| You see | Do this |
+|---|---|
+| Could not connect to the endpoint | Is it running? `docker compose ps`, then `docker compose start` |
+| Your code reaches real AWS, or "credentials" errors | The settings above are missing in that terminal. An `AWS_PROFILE` can override them: `unset AWS_PROFILE` |
+| Nothing under "Calls from your code" | The call went somewhere else. Check `echo $AWS_ENDPOINT_URL` |
+| `NotImplemented` | This service or option is not built. [COVERAGE.md](COVERAGE.md) lists what is |
+| The port is in use | `bash install.sh --port 4600`, and use that port in `AWS_ENDPOINT_URL` |
+| The first Lambda call is slow | It downloads that language's runtime image once, 200 to 700 MB |
+| An agent makes up answers | Small local models do this. Try a larger one, or real Bedrock |
 
 ## What works
 
@@ -104,13 +246,8 @@ Code in Lambda, ECS and AgentCore gets `AWS_ENDPOINT_URL` set, so its AWS SDK fi
 - Load balancers get names such as `http://web-1a2b3c4d.elb.us-east-1.localhost:4566`, or use `http://127.0.0.1:4566/_elb/web/`. With several listeners, HTTPS comes first; `/_elb/web:8080/` picks one by its port.
 - `StartSyncExecution` and `TestState` put `sync-` in front of the host name, which `127.0.0.1` cannot have. In containers this just works. On your computer, turn it off in the client: `Config(inject_host_prefix=False)` in Python, `disableHostPrefix: true` in TypeScript. Or use `http://aws.localhost:4566` as the endpoint, if your system resolves such names (macOS does).
 - APIs and function URLs get addresses such as `http://abc123.execute-api.us-east-1.localhost:4566`. Browsers open these. Where the name does not resolve, use `http://127.0.0.1:4566/_api/abc123/` or `/_url/abc123/`.
-
 - A gateway's address is `http://127.0.0.1:4566/_gateway/<id>/mcp`. Read it from `gatewayUrl`, which has the right host name inside containers too.
 - OAuth sign-ins come back to `http://localhost:4566/identities/oauth2/callback/...`. Register the provider's `callbackUrl` with your sign-in service. After `CompleteResourceTokenAuth`, the agent gets the token, as on AWS.
-
-## Example
-
-[examples/python-agent](examples/python-agent) is a small agent built with AWS's AgentCore SDK and Strands that reads files from S3.
 
 ## Add-ons
 
@@ -135,14 +272,6 @@ bash install.sh --with kafka,opensearch
 
 [COVERAGE.md](COVERAGE.md) lists every AWS service and whether it can be copied.
 
-## Starting data
-
-`seed/seed.json` lists buckets and files to create at startup. Existing ones are never changed. To use a project's own file:
-
-```sh
-STUNTSTACK_SEED_DIR=/path/to/project/seed bash install.sh
-```
-
 ## Develop
 
 ```sh
@@ -158,6 +287,12 @@ tests/python/.venv/bin/pytest tests/python
 
 Tests start their own emulator with a fixed local address and never contact AWS.
 
-## License
+## License and origin
 
-MIT
+Stuntstack is under the [MIT license](LICENSE).
+
+- **The code is our own.** It contains no source code from LocalStack, Moto, Floci, MiniStack or AWS. Error messages match those of AWS on purpose, because SDKs and applications depend on them.
+- **Components** such as the web server and SQLite are listed with their licenses in [THIRD_PARTY.md](THIRD_PARTY.md). All of them allow commercial use.
+- **Downloaded, not included:** AWS's public Lambda images, the servers offered as add-ons, Docker and Ollama come from their own publishers, under their own licenses. AI models have licenses too; check the one you choose.
+
+Stuntstack is an independent project. It is not affiliated with, sponsored by or endorsed by Amazon Web Services or LocalStack. AWS and the names of its services are trademarks of Amazon.com, Inc. or its affiliates, and are used here only to say what Stuntstack is compatible with.

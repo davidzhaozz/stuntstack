@@ -17,6 +17,7 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
 COPY --from=build /app/target/release/stuntstack /usr/local/bin/stuntstack
+COPY LICENSE THIRD_PARTY.md /usr/share/doc/stuntstack/
 # Runs as root because controlling Docker, which it needs to start agents, is
 # equivalent to root anyway.
 VOLUME /data
