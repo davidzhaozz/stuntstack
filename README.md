@@ -34,12 +34,16 @@ Current AWS SDKs read these, so code needs no changes.
 | SQS | Standard and FIFO queues, long polling, delays, dead-letter queues, returning messages from them, batches |
 | SNS | Topics to SQS and web addresses, filters, FIFO topics, batches, retries and dead-letter queues. Email and SMS are shown in the web interface, not sent |
 | EventBridge | Buses, rules with every pattern type, schedules, input transformers, archives and replays. Targets: SQS, SNS and other buses |
-| STS | `GetCallerIdentity` |
+| Secrets Manager | Versions and their labels, recovery window, batches, random passwords. No rotation yet |
+| Parameter Store | All three types, versions, labels, paths, and links to secrets |
+| KMS | Encryption, data keys, signatures and message codes with real cryptography; aliases and rotation |
+| IAM | Users, groups, roles, policies and their versions, access keys, instance profiles. Permissions are not enforced |
+| STS | `AssumeRole`, also with a web identity, `GetSessionToken`, `GetCallerIdentity` |
 | Bedrock | `Converse`, `ConverseStream` and tools for any model ID; `InvokeModel` in Anthropic's format; listing models. Answered by Ollama, or by real Bedrock if you choose it |
 | AgentCore Runtime | Create, update, version, invoke, stream and stop agents. Runs your container image, one container per session, with HTTP, MCP, A2A and AG-UI ports |
 | Everything else | Answers `NotImplemented` |
 
-Planned next: Secrets Manager, Parameter Store, KMS, IAM, Lambda, API Gateway, CloudWatch Logs, X-Ray, ECS and Fargate, Step Functions, and the rest of AgentCore.
+Planned next: Lambda, API Gateway, CloudWatch Logs, X-Ray, ECS and Fargate, Step Functions, and the rest of AgentCore.
 
 ### Differences from AWS
 
@@ -51,6 +55,8 @@ Planned next: Secrets Manager, Parameter Store, KMS, IAM, Lambda, API Gateway, C
 - SNS messages carry a placeholder signature, so code that verifies signatures will reject them.
 - EventBridge schedules that were due while the emulator was off are skipped. Events for a bus that does not exist are accepted and marked as undelivered in the web interface.
 - DynamoDB does not support PartiQL, backups, global tables, vector indexes or the old pre-expression parameters (`KeyConditions`, `Expected` and so on). Scans return items in key order; on AWS the order is not predictable.
+- Every request is allowed, whatever the IAM policies say. To assume a role it has to exist here; its trust policy is not checked, and expired credentials keep working.
+- KMS keys are stored unprotected in the data folder. Use them for test data only.
 - Limits on speed, such as provisioned capacity, are never applied.
 - Local models are weaker than the ones in Bedrock. Small ones sometimes skip a tool and make up its result, so test prompts on real Bedrock before relying on them.
 - Bedrock embeddings, guardrails, token counting and other providers' `InvokeModel` formats are not implemented with Ollama.

@@ -241,3 +241,89 @@ export const readItems = (t: Table, index: string, partition: string, from?: Row
 }
 export const putItem = (table: string, item: Row) => dynamo('PutItem', { TableName: table, Item: item })
 export const deleteItem = (t: Table, item: Row) => dynamo('DeleteItem', { TableName: t.TableName, Key: Object.fromEntries(t.KeySchema.map(k => [k.AttributeName, item[k.AttributeName]])) })
+
+/** For the services that take a JSON body and name the operation in a header. */
+const json = (service: string, target: string) => async (op: string, input: unknown = {}) =>
+  (await aws(service, 'POST', '/', input, { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': `${target}.${op}` })).json()
+/** Follows page after page until the list is complete. */
+async function everything<T>(call: (token?: string) => Promise<Record<string, unknown>>, list: string, token = 'NextToken'): Promise<T[]> {
+  const found: T[] = []
+  let next: string | undefined
+  do {
+    const r = await call(next)
+    found.push(...(r[list] as T[]))
+    next = r[token] as string | undefined
+  } while (next)
+  return found
+}
+
+const secrets = json('secretsmanager', 'secretsmanager')
+export type Secret = { ARN: string; Name: string; Description?: string; LastChangedDate: number; DeletedDate?: number; SecretVersionsToStages: Record<string, string[]> }
+export const listSecrets = () => everything<Secret>(NextToken => secrets('ListSecrets', { IncludePlannedDeletion: true, SortOrder: 'asc', NextToken }), 'SecretList')
+export const createSecret = (Name: string, SecretString: string, Description: string) => secrets('CreateSecret', { Name, SecretString, Description })
+export const readSecret = async (SecretId: string): Promise<string> => { const r = await secrets('GetSecretValue', { SecretId }); return r.SecretString ?? `Binary data, in base64: ${r.SecretBinary}` }
+export const writeSecret = (SecretId: string, SecretString: string) => secrets('PutSecretValue', { SecretId, SecretString })
+export const deleteSecret = (SecretId: string, now: boolean) => secrets('DeleteSecret', { SecretId, ForceDeleteWithoutRecovery: now || undefined })
+export const restoreSecret = (SecretId: string) => secrets('RestoreSecret', { SecretId })
+
+const ssm = json('ssm', 'AmazonSSM')
+export type Parameter = { Name: string; Type: string; Version: number; Description?: string; LastModifiedDate: number }
+export type ParameterVersion = Parameter & { Value: string; Labels: string[] }
+export const listParameters = () => everything<Parameter>(NextToken => ssm('DescribeParameters', { NextToken }), 'Parameters')
+export const parameterHistory = (Name: string) => everything<ParameterVersion>(NextToken => ssm('GetParameterHistory', { Name, WithDecryption: true, NextToken }), 'Parameters')
+export const putParameter = (Name: string, Value: string, Type?: string) => ssm('PutParameter', { Name, Value, Type, Overwrite: !Type })
+export const deleteParameter = (Name: string) => ssm('DeleteParameter', { Name })
+
+const kms = json('kms', 'TrentService')
+export type Key = { KeyId: string; Arn: string; Description: string; KeyState: string; KeyUsage: string; KeySpec: string; KeyManager: string; DeletionDate?: number; aliases: string[] }
+export const listKeys = async (): Promise<Key[]> => {
+  const aliases = await everything<{ AliasName: string; TargetKeyId: string }>(Marker => kms('ListAliases', { Marker }), 'Aliases', 'NextMarker')
+  const keys = await everything<{ KeyId: string }>(Marker => kms('ListKeys', { Marker }), 'Keys', 'NextMarker')
+  return Promise.all(keys.map(async k => ({ ...(await kms('DescribeKey', { KeyId: k.KeyId })).KeyMetadata, aliases: aliases.filter(a => a.TargetKeyId === k.KeyId).map(a => a.AliasName) })))
+}
+export const createKey = async (alias: string, spec: string, usage: string): Promise<string> => {
+  const id = (await kms('CreateKey', { KeySpec: spec, KeyUsage: usage })).KeyMetadata.KeyId
+  if (alias) await kms('CreateAlias', { AliasName: `alias/${alias.replace(/^alias\//, '')}`, TargetKeyId: id })
+  return id
+}
+export const changeKey = (op: 'EnableKey' | 'DisableKey' | 'ScheduleKeyDeletion' | 'CancelKeyDeletion', KeyId: string) => kms(op, { KeyId })
+const base64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)))
+export const encrypt = async (KeyId: string, plain: string): Promise<string> => (await kms('Encrypt', { KeyId, Plaintext: base64(plain) })).CiphertextBlob
+export const decrypt = async (data: string): Promise<string> =>
+  new TextDecoder().decode(Uint8Array.from(atob((await kms('Decrypt', { CiphertextBlob: data.trim() })).Plaintext), c => c.charCodeAt(0)))
+
+async function iam(action: string, fields: Record<string, string | undefined> = {}): Promise<Document> {
+  const body = new URLSearchParams({ Action: action, Version: '2010-05-08' })
+  for (const [k, v] of Object.entries(fields)) if (v) body.set(k, v)
+  const authorization = 'AWS4-HMAC-SHA256 Credential=console/20260101/us-east-1/iam/aws4_request, SignedHeaders=host, Signature=0'
+  const r = await fetch('/', { method: 'POST', headers: { authorization }, body })
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/xml')
+  if (!r.ok) throw new Error(doc.querySelector('Message')?.textContent ?? 'The request failed')
+  return doc
+}
+export type Identity = { kind: 'Role' | 'User' | 'Policy'; name: string; arn: string; description: string; document: string }
+const pretty = (encoded: string) => { try { return JSON.stringify(JSON.parse(decodeURIComponent(encoded)), null, 2) } catch { return '' } }
+export async function listIdentities(): Promise<Identity[]> {
+  const lists = [['Role', 'Roles'], ['User', 'Users'], ['Policy', 'Policies']] as const
+  const found = await Promise.all(lists.map(async ([kind, many]) => records(await iam(`List${many}`, { MaxItems: '1000' }), many).map(r =>
+    ({ kind, name: r[`${kind}Name`], arn: r.Arn, description: r.Description ?? '', document: pretty(r.AssumeRolePolicyDocument ?? '') }))))
+  return found.flat()
+}
+export type Access = { attached: { name: string; arn: string }[]; inline: { name: string; document: string }[]; keys: string[] }
+export async function getAccess(i: Identity): Promise<Access> {
+  const who = { [`${i.kind}Name`]: i.name }
+  const attached = records(await iam(`ListAttached${i.kind}Policies`, who), 'AttachedPolicies').map(p => ({ name: p.PolicyName, arn: p.PolicyArn }))
+  const names = [...(await iam(`List${i.kind}Policies`, who)).querySelectorAll('PolicyNames > member')].map(n => n.textContent!)
+  const inline = await Promise.all(names.map(async name => ({ name, document: pretty(text(await iam(`Get${i.kind}Policy`, { ...who, PolicyName: name }), 'PolicyDocument')) })))
+  const keys = i.kind === 'User' ? records(await iam('ListAccessKeys', who), 'AccessKeyMetadata').map(k => k.AccessKeyId) : []
+  return { attached, inline, keys }
+}
+export const policyText = async (arn: string) => {
+  const version = text(await iam('GetPolicy', { PolicyArn: arn }), 'DefaultVersionId')
+  return pretty(text(await iam('GetPolicyVersion', { PolicyArn: arn, VersionId: version }), 'Document'))
+}
+export const createIdentity = (kind: Identity['kind'], name: string, document: string) =>
+  iam(`Create${kind}`, { [`${kind}Name`]: name, ...(kind === 'Role' && { AssumeRolePolicyDocument: document }), ...(kind === 'Policy' && { PolicyDocument: document }) })
+export const deleteIdentity = (i: Identity) => iam(`Delete${i.kind}`, i.kind === 'Policy' ? { PolicyArn: i.arn } : { [`${i.kind}Name`]: i.name })
+export const attachPolicy = (i: Identity, arn: string, on: boolean) => iam(`${on ? 'Attach' : 'Detach'}${i.kind}Policy`, { [`${i.kind}Name`]: i.name, PolicyArn: arn })
+export const createAccessKey = async (user: string) => { const d = await iam('CreateAccessKey', { UserName: user }); return { id: text(d, 'AccessKeyId'), secret: text(d, 'SecretAccessKey') } }

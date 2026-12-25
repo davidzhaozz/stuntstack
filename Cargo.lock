@@ -872,6 +872,7 @@ version = "0.1.0"
 dependencies = [
  "aws-config",
  "aws-credential-types",
+ "aws-lc-rs",
  "aws-sigv4",
  "axum",
  "base64 0.22.1",
@@ -882,6 +883,7 @@ dependencies = [
  "httpdate",
  "md-5",
  "percent-encoding",
+ "regex-lite",
  "reqwest",
  "roxmltree",
  "rusqlite",

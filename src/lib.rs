@@ -10,6 +10,8 @@ mod dynamo;
 mod error;
 mod events;
 mod eventstream;
+mod iam;
+mod kms;
 mod kv;
 mod model;
 mod pattern;
@@ -17,9 +19,11 @@ mod query;
 mod recent;
 mod s3;
 mod schedule;
+mod secrets;
 mod seed;
 mod sns;
 mod sqs;
+mod ssm;
 mod sts;
 mod util;
 mod xml;
@@ -49,6 +53,11 @@ struct App {
     sns: Arc<sns::Sns>,
     dynamo: Arc<dynamo::Dynamo>,
     events: Arc<events::Events>,
+    kv: Arc<kv::Kv>,
+    kms: Arc<kms::Kms>,
+    secrets: Arc<secrets::Secrets>,
+    ssm: Arc<ssm::Ssm>,
+    iam: Arc<iam::Iam>,
 }
 
 /// What the request's SigV4 credential scope says about it.
@@ -57,15 +66,23 @@ pub(crate) struct Scope {
     pub access_key: String,
     pub region: String,
     pub service: String,
+    account: String,
 }
 
 impl Scope {
+    pub fn new(access_key: &str, region: &str, service: &str) -> Scope {
+        // A 12-digit access key picks the account, and so does one made by IAM or STS here.
+        let digits = access_key.len() == 12 && access_key.bytes().all(|b| b.is_ascii_digit());
+        let account = if digits { access_key.to_string() } else { sts::account_of(access_key).unwrap_or("000000000000".into()) };
+        Scope { access_key: access_key.into(), region: region.into(), service: service.into(), account }
+    }
+
     fn parse(credential: &str) -> Option<Scope> {
         // access-key/date/region/service/aws4_request
         let mut p = credential.rsplitn(5, '/');
         p.next().filter(|end| *end == "aws4_request")?;
         let (service, region, _date, key) = (p.next()?, p.next()?, p.next()?, p.next()?);
-        Some(Scope { access_key: key.into(), region: region.into(), service: service.into() })
+        Some(Scope::new(key, region, service))
     }
 
     fn of(headers: &HeaderMap, query: &[(String, String)]) -> Option<Scope> {
@@ -76,10 +93,8 @@ impl Scope {
         Scope::parse(&query.iter().find(|(k, _)| k == "X-Amz-Credential")?.1)
     }
 
-    /// A 12-digit access key picks the account; anything else uses the default.
     pub fn account(&self) -> &str {
-        let k = &self.access_key;
-        if k.len() == 12 && k.bytes().all(|b| b.is_ascii_digit()) { k } else { "000000000000" }
+        &self.account
     }
 }
 
@@ -156,7 +171,7 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         let body = serde_json::json!({
             "status": "running",
             "version": env!("CARGO_PKG_VERSION"),
-            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb"],
+            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam"],
         });
         let res = Response::builder().header("content-type", "application/json");
         return ("health", res.body(Body::from(body.to_string())).unwrap());
@@ -182,12 +197,20 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
     if scope.is_none() && query.iter().any(|(k, v)| k == "Action" && (v == "ConfirmSubscription" || v == "Unsubscribe")) {
         return ("sns", app.sns.handle(req, None, request_id).await);
     }
+    // Signing in with a web identity happens before there are credentials to sign with.
+    if scope.is_none() && path == "/" && req.method() == Method::POST && req.headers().get("content-type").is_some_and(|t| t.as_bytes().starts_with(b"application/x-www-form-urlencoded")) {
+        return ("sts", sts::handle(&app.iam, &app.kv, req, &Scope::new("", "us-east-1", "sts"), request_id).await);
+    }
     let is_json = req.headers().contains_key("x-amz-target");
     match scope.as_ref().map(|s| s.service.as_str()) {
         // Unsigned requests are public S3 reads, unless they name a JSON operation.
         Some("s3") => ("s3", s3::handle(&app.s3, req, query, scope, request_id).await),
         None if !is_json => ("s3", s3::handle(&app.s3, req, query, scope, request_id).await),
-        Some("sts") => ("sts", sts::handle(req, scope.as_ref().unwrap(), request_id).await),
+        Some("sts") => ("sts", sts::handle(&app.iam, &app.kv, req, scope.as_ref().unwrap(), request_id).await),
+        Some("iam") => ("iam", app.iam.handle(req, scope.as_ref().unwrap(), request_id).await),
+        Some("kms") => ("kms", app.kms.handle(req, scope.as_ref().unwrap()).await),
+        Some("secretsmanager") => ("secrets", app.secrets.handle(req, scope.as_ref().unwrap()).await),
+        Some("ssm") => ("ssm", app.ssm.handle(req, scope.as_ref().unwrap()).await),
         Some("sns") => ("sns", app.sns.handle(req, scope.as_ref(), request_id).await),
         Some("events") => ("events", app.events.handle(req, scope.as_ref().unwrap()).await),
         Some("dynamodb") => ("dynamodb", app.dynamo.handle(req, scope.as_ref().unwrap()).await),
@@ -208,8 +231,12 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let kv = Arc::new(kv::Kv::open(&config.data_dir).map_err(|e| std::io::Error::other(e.message))?);
     let sqs = sqs::Sqs::open(&config.data_dir, kv.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let dynamo = dynamo::Dynamo::open(&config.data_dir, kv.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let kms = kms::Kms::new(kv.clone());
+    let secrets = secrets::Secrets::new(kv.clone(), kms.clone());
+    let ssm = ssm::Ssm::new(kv.clone(), kms.clone(), secrets.clone());
+    let iam = iam::Iam::new(kv.clone());
     if let Some(path) = &config.seed {
-        seed::apply(&s3, &sqs, &dynamo, path).await.map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
+        seed::apply(&s3, &sqs, &dynamo, (&secrets, &ssm, &iam), path).await.map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
     }
     let model = Arc::new(model::Model::open(&config.data_dir)?);
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -217,14 +244,14 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     // Another computer or container may need a different name for this address.
     let base = std::env::var("HOMECLOUD_URL").ok().filter(|u| !u.is_empty()).unwrap_or(format!("http://localhost:{}", listener.local_addr()?.port()));
     let sns = sns::Sns::new(kv.clone(), sqs.clone(), model.in_container, base);
-    let events = events::Events::open(&config.data_dir, kv, sqs.clone(), sns.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let events = events::Events::open(&config.data_dir, kv.clone(), sqs.clone(), sns.clone()).map_err(|e| std::io::Error::other(e.message))?;
     tokio::spawn(events.clone().watch());
     tokio::spawn(dynamo.clone().watch());
     // Clear away agents left by a crash before any new ones can start.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(10), agents.remove_all()).await;
     tokio::spawn(agents.clone().watch());
     println!("Listening on http://{} with data in {}", listener.local_addr()?, config.data_dir.display());
-    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo }));
+    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam }));
     // Long replies must not keep the emulator from stopping.
     tokio::select! {
         r = axum::serve(listener, app) => r?,

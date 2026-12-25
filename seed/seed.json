@@ -59,5 +59,26 @@
         ]
       }
     ]
+  },
+  "secretsmanager": [
+    {
+      "Name": "my-app/database",
+      "SecretString": "{\"username\":\"app\",\"password\":\"local-only\"}"
+    }
+  ],
+  "ssm": [
+    {
+      "Name": "/my-app/log-level",
+      "Type": "String",
+      "Value": "debug"
+    }
+  ],
+  "iam": {
+    "roles": [
+      {
+        "RoleName": "my-app-role",
+        "Description": "Example role for local development"
+      }
+    ]
   }
 }

@@ -172,6 +172,59 @@ test('create a table, then add, edit, find and delete items', async () => {
   await page.getByText('Choose a table').waitFor()
 })
 
+test('secrets, parameters, keys and roles', async () => {
+  const dialog = page.getByRole('dialog')
+  const confirm = name => dialog.getByRole('button', { name, exact: true }).click()
+  await page.goto(`${base}/_console/secrets`)
+  await button('Create secret').click()
+  await page.getByLabel('Name', { exact: true }).fill('ui/db')
+  await dialog.getByLabel('Value').fill('hunter2')
+  await confirm('Create secret')
+  await button('Show value').click()
+  await page.getByText('hunter2').waitFor()
+  await shot('secrets')
+  await button('Delete secret').click()
+  await confirm('Delete secret')
+  await button('Restore secret').click()
+  await button('Show value').waitFor()
+
+  await page.goto(`${base}/_console/parameters`)
+  await button('Create parameter').click()
+  await page.getByLabel('Name', { exact: true }).fill('/ui/url')
+  await dialog.getByLabel('Value').fill('one')
+  await confirm('Create parameter')
+  await page.getByRole('cell', { name: 'one' }).waitFor()
+  await button('Change value').click()
+  await dialog.getByRole('textbox').fill('two')
+  await confirm('Save value')
+  await page.getByRole('cell', { name: 'two' }).waitFor()
+  await shot('parameters')
+
+  await page.goto(`${base}/_console/kms`)
+  await button('Create key').click()
+  await page.getByLabel('Alias, optional').fill('ui-key')
+  await confirm('Create key')
+  await page.getByLabel('Text', { exact: true }).fill('héllo')
+  await button('Encrypt text').click()
+  await button('Copy').waitFor()
+  await page.locator('textarea').first().fill('')
+  await button('Decrypt data').click()
+  await page.waitForFunction(() => document.querySelector('textarea').value === 'héllo')
+  await shot('kms')
+  await button('Turn off').click()
+  await button('Turn on').waitFor()
+
+  await page.goto(`${base}/_console/iam`)
+  await button('Create').click()
+  await page.getByLabel('Name', { exact: true }).fill('ui-role')
+  await confirm('Create')
+  await button('Attach policy').click()
+  await dialog.getByRole('textbox').fill('arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess')
+  await confirm('Attach policy')
+  await page.getByText('AmazonS3ReadOnlyAccess').first().waitFor()
+  await shot('iam')
+})
+
 test('chat with a model and see the call', async () => {
   const ollama = createServer((req, res) => { req.resume(); req.on('end', () => res.end('{"message":{"content":"Hi from the model"}}\n{"message":{"content":""},"done":true,"prompt_eval_count":12,"eval_count":4}\n')) })
   await new Promise(r => ollama.listen(0, '127.0.0.1', r))
@@ -209,7 +262,7 @@ test('create, run and delete an agent', { skip: spawnSync('docker', ['info']).st
 
 test('fits a phone, with no script errors', async () => {
   await page.setViewportSize({ width: 390, height: 800 })
-  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb']) {
+  for (const p of ['', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam']) {
     await page.goto(`${base}/_console/${p}`)
     await page.locator('h1').first().waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${p} scrolls sideways`)

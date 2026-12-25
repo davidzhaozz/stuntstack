@@ -8,12 +8,15 @@ import { Dynamo } from './Dynamo'
 import { Events } from './Events'
 import { Sns } from './Sns'
 import { Sqs } from './Sqs'
+import { Iam } from './Iam'
+import { Kms } from './Kms'
+import { Parameters, Secrets } from './Secrets'
 import { Models } from './Models'
 import { S3 } from './S3'
 import { Copy, Link, message } from './ui'
 import './style.css'
 
-const planned = ['Secrets Manager', 'Lambda', 'API Gateway', 'CloudWatch Logs', 'X-Ray', 'ECS and Fargate', 'Step Functions', 'AgentCore Memory, Gateway and Identity']
+const planned = ['Lambda', 'API Gateway', 'CloudWatch Logs', 'X-Ray', 'ECS and Fargate', 'Step Functions', 'AgentCore Memory, Gateway and Identity']
 
 function Connect() {
   const url = location.origin.replace('localhost', '127.0.0.1')
@@ -44,7 +47,8 @@ function App() {
     api.getSettings().then(setSettings, e => setError(message(e)))
     return () => removeEventListener('popstate', move)
   }, [])
-  const [page = '', arg = ''] = path.replace(/^\/_console\/?/, '').split('/')
+  const [page = '', raw = ''] = path.replace(/^\/_console\/?/, '').split('/')
+  const arg = decodeURIComponent(raw)
   const current = (p: string) => (page === p ? 'page' as const : undefined)
   const cloud = settings?.provider === 'bedrock'
   return (
@@ -63,6 +67,10 @@ function App() {
         <Link to="sqs" aria-current={current('sqs')}>SQS</Link>
         <Link to="sns" aria-current={current('sns')}>SNS</Link>
         <Link to="events" aria-current={current('events')}>EventBridge</Link>
+        <Link to="secrets" aria-current={current('secrets')}>Secrets Manager</Link>
+        <Link to="parameters" aria-current={current('parameters')}>Parameter Store</Link>
+        <Link to="kms" aria-current={current('kms')}>KMS</Link>
+        <Link to="iam" aria-current={current('iam')}>IAM</Link>
         <Link to="bedrock" aria-current={current('bedrock')}>Bedrock</Link>
         <Link to="agentcore" aria-current={current('agentcore')}>AgentCore</Link>
         <details><summary>Not built yet</summary><ul>{planned.map(p => <li key={p}>{p}</li>)}</ul></details>
@@ -75,11 +83,15 @@ function App() {
         {page === 'bedrock' && settings && <Bedrock settings={settings} />}
         {page === 'sqs' && <Sqs name={arg} />}
         {page === 'dynamodb' && <Dynamo name={arg} />}
+        {page === 'secrets' && <Secrets name={arg} />}
+        {page === 'parameters' && <Parameters name={arg} />}
+        {page === 'kms' && <Kms id={arg} />}
+        {page === 'iam' && <Iam arn={arg} />}
         {page === 'sns' && <Sns name={arg} />}
         {page === 'events' && <Events name={arg} />}
         {page === 'agentcore' && <AgentCore id={arg} />}
         {page === 'models' && settings && <Models settings={settings} onSaved={setSettings} />}
-        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
+        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
       </main>
     </>
   )

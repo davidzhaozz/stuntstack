@@ -11,6 +11,7 @@ description = "A local emulator compatible with AWS APIs, for development and te
 aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "sso", "credentials-process"] }
 aws-credential-types = "1"
 aws-sigv4 = "1"
+aws-lc-rs = { version = "1.16", default-features = false, features = ["aws-lc-sys"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.22"
 bytes = "1"
@@ -20,6 +21,7 @@ hex = "0.4"
 httpdate = "1"
 md-5 = "0.11"
 percent-encoding = "2.3"
+regex-lite = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 roxmltree = "0.21"
 rusqlite = { version = "0.40", features = ["bundled"] }
