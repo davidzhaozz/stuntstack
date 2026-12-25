@@ -1,0 +1,63 @@
+//! Calls another service of this emulator the way an outside program would.
+use crate::containers::Containers;
+use serde_json::Value;
+use std::sync::Arc;
+
+pub struct Own {
+    http: reqwest::Client,
+    base: String,
+}
+
+/// The `X-Amz-Target` prefix and JSON version of services that speak AWS's JSON protocol.
+pub fn json_service(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match name {
+        "dynamodb" => ("dynamodb", "DynamoDB_20120810", "1.0"),
+        "sqs" => ("sqs", "AmazonSQS", "1.0"),
+        "events" | "eventbridge" => ("events", "AWSEvents", "1.1"),
+        "states" | "sfn" => ("states", "AWSStepFunctions", "1.0"),
+        "logs" | "cloudwatchlogs" => ("logs", "Logs_20140328", "1.1"),
+        "secretsmanager" => ("secretsmanager", "secretsmanager", "1.1"),
+        "ssm" => ("ssm", "AmazonSSM", "1.1"),
+        "kms" => ("kms", "TrentService", "1.1"),
+        "ecs" => ("ecs", "AmazonEC2ContainerServiceV20141113", "1.1"),
+        _ => return None,
+    })
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub headers: axum::http::HeaderMap,
+    pub body: bytes::Bytes,
+}
+
+impl Own {
+    pub fn new(c: &Containers) -> Arc<Own> {
+        let http = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("HTTP client");
+        Arc::new(Own { http, base: format!("http://127.0.0.1:{}", c.port) })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn request(&self, service: &str, region: &str, account: &str, method: &str, path: &str, headers: &[(&str, String)], body: impl Into<reqwest::Body>) -> Result<Reply, String> {
+        let method = method.parse().map_err(|_| "unknown HTTP method".to_string())?;
+        let mut r = self.http.request(method, format!("{}{path}", self.base)).body(body)
+            .header("authorization", format!("AWS4-HMAC-SHA256 Credential={account}/20260101/{region}/{service}/aws4_request, SignedHeaders=host, Signature=local"));
+        for (k, v) in headers {
+            r = r.header(*k, v);
+        }
+        let r = r.send().await.map_err(|e| e.to_string())?;
+        Ok(Reply { status: r.status().as_u16(), headers: r.headers().clone(), body: r.bytes().await.map_err(|e| e.to_string())? })
+    }
+
+    /// Calls one operation of a JSON service. A refusal comes back as its error code and message.
+    pub async fn json(&self, service: &str, op: &str, region: &str, account: &str, input: &Value) -> Result<Value, (String, String)> {
+        let (scope, target, version) = json_service(service).ok_or_else(|| ("NotImplemented".to_string(), format!("{service} is not supported here yet")))?;
+        let headers = [("x-amz-target", format!("{target}.{op}")), ("content-type", format!("application/x-amz-json-{version}"))];
+        let r = self.request(scope, region, account, "POST", "/", &headers, input.to_string()).await.map_err(|e| ("InternalFailure".to_string(), e))?;
+        let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+        if r.status < 300 {
+            return Ok(v);
+        }
+        let code = v["__type"].as_str().or(v["code"].as_str()).unwrap_or("InternalFailure");
+        Err((code.rsplit('#').next().unwrap_or(code).into(), v["message"].as_str().or(v["Message"].as_str()).unwrap_or("").into()))
+    }
+}

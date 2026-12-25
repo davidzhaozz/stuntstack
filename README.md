@@ -29,12 +29,16 @@ Current AWS SDKs read these, so code needs no changes.
 
 | Service | Status |
 |---|---|
-| S3 | Buckets, objects, listing, multipart, versioning, copies, checksums, presigned URLs, tags, storage classes, Glacier restore |
+| Lambda | Python, Node.js, Java, .NET, Ruby, custom runtimes and container images, in AWS's own runtime images. Versions, aliases, layers, URLs, streamed answers, asynchronous calls with retries and destinations, and triggers from SQS and DynamoDB streams |
+| API Gateway | HTTP, REST and WebSocket APIs: Lambda, HTTP, mock and AWS service integrations, mapping templates, validation, API keys, CORS, and JWT and Lambda authorizers |
+| CloudWatch Logs | Groups, streams, retention and filter patterns. Functions write here by themselves |
+| X-Ray | Segments from X-Ray SDKs (UDP port 2000) or the API, search, service graph, sampling rules, and a timeline of every trace |
+| S3 | Buckets, objects, listing, multipart, versioning, copies, checksums, presigned URLs, tags, storage classes, Glacier restore, and events to SQS, SNS, Lambda and EventBridge |
 | DynamoDB | Tables, all expression types, global and local indexes, transactions, batches, parallel scans, expiry (TTL) and change streams |
 | SQS | Standard and FIFO queues, long polling, delays, dead-letter queues, returning messages from them, batches |
-| SNS | Topics to SQS and web addresses, filters, FIFO topics, batches, retries and dead-letter queues. Email and SMS are shown in the web interface, not sent |
-| EventBridge | Buses, rules with every pattern type, schedules, input transformers, archives and replays. Targets: SQS, SNS and other buses |
-| Secrets Manager | Versions and their labels, recovery window, batches, random passwords. No rotation yet |
+| SNS | Topics to SQS and web addresses, filters, FIFO topics, batches, retries and dead-letter queues. Also sends to Lambda. Email and SMS are shown in the web interface, not sent |
+| EventBridge | Buses, rules with every pattern type, schedules, input transformers, archives and replays. Targets: SQS, SNS, Lambda and other buses |
+| Secrets Manager | Versions and their labels, recovery window, batches, random passwords, and rotation with your own function |
 | Parameter Store | All three types, versions, labels, paths, and links to secrets |
 | KMS | Encryption, data keys, signatures and message codes with real cryptography; aliases and rotation |
 | IAM | Users, groups, roles, policies and their versions, access keys, instance profiles. Permissions are not enforced |
@@ -43,14 +47,14 @@ Current AWS SDKs read these, so code needs no changes.
 | AgentCore Runtime | Create, update, version, invoke, stream and stop agents. Runs your container image, one container per session, with HTTP, MCP, A2A and AG-UI ports |
 | Everything else | Answers `NotImplemented` |
 
-Planned next: Lambda, API Gateway, CloudWatch Logs, X-Ray, ECS and Fargate, Step Functions, and the rest of AgentCore.
+Planned next: ECS and Fargate, Step Functions, and the rest of AgentCore.
 
 ### Differences from AWS
 
 - Credentials, signatures and permissions are not checked. It listens on 127.0.0.1 only; keep it that way.
 - Bucket CORS, policy, lifecycle, encryption and public access settings are saved and returned, but have no effect.
 - Glacier restores finish at once.
-- Object Lock, object ACLs, event notifications, replication, website hosting and browser form uploads are not implemented.
+- Object Lock, object ACLs, replication, website hosting and browser form uploads are not implemented.
 - SQS needs an SDK from 2024 or later. Older ones use an XML format that is not supported.
 - SNS messages carry a placeholder signature, so code that verifies signatures will reject them.
 - EventBridge schedules that were due while the emulator was off are skipped. Events for a bus that does not exist are accepted and marked as undelivered in the web interface.
@@ -58,6 +62,10 @@ Planned next: Lambda, API Gateway, CloudWatch Logs, X-Ray, ECS and Fargate, Step
 - Every request is allowed, whatever the IAM policies say. To assume a role it has to exist here; its trust policy is not checked, and expired credentials keep working.
 - KMS keys are stored unprotected in the data folder. Use them for test data only.
 - Limits on speed, such as provisioned capacity, are never applied.
+- Lambda: the first use of a language downloads its runtime image, 200 to 700 MB. Failed asynchronous calls are retried after seconds, not minutes, and waiting ones are lost when the emulator stops. Triggers handle one batch at a time. Kinesis, Kafka and MQ triggers, SnapStart, VPC settings and file systems are refused.
+- API Gateway: throttling, quotas and caching are saved but not applied. Importing OpenAPI files, private integrations, custom domains and Cognito authorizers are refused.
+- CloudWatch Logs has no Insights queries, subscription filters or metric filters. CloudWatch metrics and alarms are not built.
+- X-Ray does not accept OpenTelemetry's own format, and has no groups or insights.
 - Local models are weaker than the ones in Bedrock. Small ones sometimes skip a tool and make up its result, so test prompts on real Bedrock before relying on them.
 - Bedrock embeddings, guardrails, token counting and other providers' `InvokeModel` formats are not implemented with Ollama.
 - AgentCore agents run as ordinary containers, not in AWS's isolated micro virtual machines. IAM roles are accepted but not applied.
@@ -65,8 +73,16 @@ Planned next: Lambda, API Gateway, CloudWatch Logs, X-Ray, ECS and Fargate, Step
 
 ### What it can reach
 
-- **Docker:** it starts your agents through Docker's control socket. Anything with that access can control the whole computer, so only run images you trust.
-- **AWS:** nothing goes to AWS unless you choose Bedrock in the installer. Then your `~/.aws` folder is shared with it, read-only, and only model calls are sent. Agents never receive your real credentials.
+- **Docker:** it starts your functions and agents through Docker's control socket. Anything with that access can control the whole computer, so only run images you trust.
+- **AWS:** nothing goes to AWS unless you choose Bedrock in the installer. Then your `~/.aws` folder is shared with it, read-only, and only model calls are sent. Functions and agents never receive your real credentials.
+
+## Functions and containers
+
+Code in Lambda and AgentCore gets `AWS_ENDPOINT_URL` set, so its AWS SDK finds the emulator. A few things to know:
+
+- Inside a container `127.0.0.1` is the container itself. Settings that contain the emulator's address, such as a queue URL, are changed for you. To reach something else on your computer, use `host.docker.internal`.
+- If your code sets an SDK `endpoint` by hand, let `AWS_ENDPOINT_URL` win. WebSocket code often does this: `new ApiGatewayManagementApiClient(process.env.AWS_ENDPOINT_URL ? {} : { endpoint: ... })`.
+- APIs and function URLs get addresses such as `http://abc123.execute-api.us-east-1.localhost:4566`. Browsers open these. Where the name does not resolve, use `http://127.0.0.1:4566/_api/abc123/` or `/_url/abc123/`.
 
 ## Example
 

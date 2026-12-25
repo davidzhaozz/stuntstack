@@ -1,5 +1,5 @@
 //! Secrets Manager. Values are encrypted with KMS, as on AWS.
-use crate::{Scope, awsjson, error::{AwsError, Result}, kms::Kms, kv::Kv, util::now_ms};
+use crate::{Scope, awsjson, error::{AwsError, Result}, kms::Kms, kv::Kv, schedule, targets::Targets, util::now_ms};
 use axum::{body::Body, http::{Request, Response}};
 use base64::{Engine, prelude::BASE64_STANDARD as B64};
 use serde_json::{Value, json};
@@ -11,7 +11,10 @@ const DAY: i64 = 86_400_000;
 pub struct Secrets {
     kv: Arc<Kv>,
     kms: Arc<Kms>,
+    targets: Arc<Targets>,
     lock: Mutex<()>,
+    /// Rotations under way.
+    rotating: std::sync::atomic::AtomicUsize,
 }
 
 fn error(code: &'static str, m: impl Into<String>) -> AwsError {
@@ -29,6 +32,16 @@ fn need<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
 fn seconds(v: &Value) -> Value {
     v.as_i64().map_or(Value::Null, |ms| json!(ms as f64 / 1000.0))
 }
+/// When a rotation is due next.
+fn next(rules: &Value, now: i64) -> Option<i64> {
+    if let Some(d) = rules["AutomaticallyAfterDays"].as_i64() {
+        return Some(now + d * DAY);
+    }
+    match schedule::parse(rules["ScheduleExpression"].as_str()?)? {
+        schedule::Schedule::Rate(s) => Some(now + s * 1000),
+        schedule::Schedule::Cron(c) => (1..=1_100_000).map(|m| (now / 60_000 + m) * 60_000).find(|t| time::OffsetDateTime::from_unix_timestamp(t / 1000).is_ok_and(|t| c.runs_at(t))),
+    }
+}
 /// Random characters from a list, without favouring any.
 pub fn pick(from: &[char], n: usize) -> Result<String> {
     let mut out = String::new();
@@ -42,16 +55,115 @@ pub fn pick(from: &[char], n: usize) -> Result<String> {
 }
 
 impl Secrets {
-    pub fn new(kv: Arc<Kv>, kms: Arc<Kms>) -> Arc<Secrets> {
-        Arc::new(Secrets { kv, kms, lock: Mutex::default() })
+    pub fn new(kv: Arc<Kv>, kms: Arc<Kms>, targets: Arc<Targets>) -> Arc<Secrets> {
+        Arc::new(Secrets { kv, kms, targets, lock: Mutex::default(), rotating: Default::default() })
     }
 
-    pub async fn handle(&self, req: Request<Body>, scope: &Scope) -> Response<Body> {
+    pub async fn handle(self: &Arc<Self>, req: Request<Body>, scope: &Scope) -> Response<Body> {
         let r = match awsjson::read(req, 1 << 20).await {
+            Ok((op, input)) if op == "RotateSecret" => self.rotate(&input, scope),
             Ok((op, input)) => self.call(&op, &input, scope),
             Err(e) => Err(e),
         };
         r.map_or_else(|e| e.json_response(), |v| awsjson::reply(&v))
+    }
+
+    /// Rotates secrets that are due.
+    pub async fn watch(self: Arc<Self>) {
+        let mut minute = now_ms() / 60_000;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let now = now_ms() / 60_000;
+            if now == minute {
+                continue;
+            }
+            minute = now;
+            for s in self.kv.list(KIND).unwrap_or_default().iter().filter(|s| s["rotation"]["on"] == true && s["deleted"].is_null()) {
+                if s["rotation"]["next"].as_i64().is_some_and(|n| n <= now_ms()) {
+                    let mut part = s["arn"].as_str().unwrap_or("").split(':').skip(3);
+                    let scope = Scope::new("", part.next().unwrap_or(""), "secretsmanager").with_account(part.next().unwrap_or(""));
+                    if let Err(e) = self.rotate(&json!({"SecretId": s["arn"]}), &scope) {
+                        println!("could not rotate {}: {}", s["name"], e.message);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks the rotation function to make, set, test and finish a new version.
+    fn rotate(self: &Arc<Self>, input: &Value, scope: &Scope) -> Result<Value> {
+        let guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = self.live(input, scope)?;
+        let r = &input["RotationRules"];
+        if let Some(a) = input["RotationLambdaARN"].as_str() {
+            s["rotation"]["function"] = json!(a);
+        }
+        if !r.is_null() {
+            let days = r["AutomaticallyAfterDays"].as_i64();
+            if days.is_some_and(|d| !(1..=1000).contains(&d)) || days.is_some() == r["ScheduleExpression"].is_string() {
+                return Err(invalid("RotationRules takes either AutomaticallyAfterDays, from 1 to 1000, or a ScheduleExpression"));
+            }
+            if r["ScheduleExpression"].as_str().is_some_and(|e| schedule::parse(e).is_none()) {
+                return Err(invalid("Invalid ScheduleExpression"));
+            }
+            s["rotation"]["rules"] = r.clone();
+        }
+        let f = s["rotation"]["function"].as_str().filter(|f| !f.is_empty()).ok_or_else(|| refused("No Lambda rotation function ARN is associated with this secret."))?.to_string();
+        if !self.targets.exists(&f) {
+            return Err(error("ResourceNotFoundException", "Secrets Manager cannot find the specified Lambda function."));
+        }
+        if s["versions"].as_object().is_some_and(|v| v.is_empty()) {
+            return Err(refused("The secret has no value to rotate."));
+        }
+        let pending = s["versions"].as_object().into_iter().flatten().any(|(_, v)| {
+            let has = |x: &str| v["stages"].as_array().is_some_and(|a| a.iter().any(|s| s == x));
+            has("AWSPENDING") && !has("AWSCURRENT") && v["created"].as_i64().unwrap_or(0) > now_ms() - 60_000
+        });
+        if pending && self.rotating.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err(refused("A previous rotation isn't complete. That rotation will be reattempted."));
+        }
+        s["rotation"]["on"] = json!(true);
+        s["rotation"]["next"] = json!(next(&s["rotation"]["rules"], now_ms()));
+        let mut out = json!({"ARN": s["arn"], "Name": s["name"]});
+        if input["RotateImmediately"] == false {
+            self.save(&s, scope)?;
+            return Ok(out);
+        }
+        let token = input["ClientRequestToken"].as_str().map_or_else(|| uuid::Uuid::new_v4().to_string(), String::from);
+        if s["versions"][&token].is_null() {
+            // The function fills in this version.
+            s["versions"][&token] = json!({"empty": true, "stages": [], "created": now_ms()});
+            place(&mut s, "AWSPENDING", Some(&token));
+        }
+        self.save(&s, scope)?;
+        drop(guard);
+        out["VersionId"] = json!(token);
+        let (me, arn, scope) = (self.clone(), s["arn"].clone(), Scope::new("", &scope.region, "secretsmanager").with_account(scope.account()));
+        self.rotating.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::spawn(async move {
+            let mut fine = true;
+            for step in ["createSecret", "setSecret", "testSecret", "finishSecret"] {
+                let event = json!({"Step": step, "SecretId": arn, "ClientRequestToken": token, "RotationToken": uuid::Uuid::new_v4().to_string()}).to_string();
+                let Some(l) = me.targets.lambda.get() else { break };
+                fine = match l.invoke(&f, event.into(), Default::default()).await {
+                    Ok(o) => o.error.is_none(),
+                    Err(e) => { println!("rotation failed: {}", e.message); false }
+                };
+                if !fine {
+                    println!("rotation of {arn} stopped at {step}; the function's log says why");
+                    break;
+                }
+            }
+            me.rotating.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            if fine {
+                let _guard = me.lock.lock().unwrap_or_else(|e| e.into_inner());
+                if let Ok(mut s) = me.find(arn.as_str().unwrap_or(""), &scope) {
+                    s["rotation"]["last"] = json!(now_ms());
+                    let _ = me.save(&s, &scope);
+                }
+            }
+        });
+        Ok(out)
     }
 
     fn id(scope: &Scope, name: &str) -> String {
@@ -108,14 +220,15 @@ impl Secrets {
             return Err(invalid("ClientRequestToken must be 32-64 characters long."));
         }
         // Repeating a request is harmless, but a version never changes.
-        if !s["versions"][&id].is_null() {
+        if !s["versions"][&id].is_null() && s["versions"][&id]["empty"] != true {
             if s["versions"][&id]["binary"] == binary && self.value(s, &id, scope)? == data {
                 return Ok(id);
             }
             return Err(error("ResourceExistsException", format!("You can't use ClientRequestToken {id} because that value is already in use for a version of secret {}.", s["arn"].as_str().unwrap_or(""))));
         }
         let (key, data) = self.kms.encrypt_for(s["kms"].as_str().unwrap_or("alias/aws/secretsmanager"), &data, &json!({"SecretARN": s["arn"], "SecretVersionId": id}), scope)?;
-        s["versions"][&id] = json!({"data": data, "binary": binary, "stages": [], "created": now_ms(), "key": key});
+        let stages_now = s["versions"][&id]["stages"].as_array().cloned().unwrap_or_default();
+        s["versions"][&id] = json!({"data": data, "binary": binary, "stages": stages_now, "created": now_ms(), "key": key});
         for stage in stages {
             place(s, stage.as_str().unwrap_or(""), Some(&id));
         }
@@ -135,6 +248,16 @@ impl Secrets {
         for (k, v) in [("Description", s["description"].clone()), ("KmsKeyId", s["kms"].clone()), ("LastAccessedDate", seconds(&s["accessed"])), ("DeletedDate", seconds(&s["requested"]))] {
             if !v.is_null() && v != "" {
                 out[k] = v;
+            }
+        }
+        let r = &s["rotation"];
+        if !r["function"].is_null() {
+            out["RotationEnabled"] = r["on"].clone();
+            out["RotationLambdaARN"] = r["function"].clone();
+            for (k, v) in [("RotationRules", r["rules"].clone()), ("LastRotatedDate", seconds(&r["last"])), ("NextRotationDate", if r["on"] == true { seconds(&r["next"]) } else { Value::Null })] {
+                if !v.is_null() {
+                    out[k] = v;
+                }
             }
         }
         out
@@ -158,6 +281,9 @@ impl Secrets {
             None => s["versions"].as_object().into_iter().flatten().find(|(_, v)| has(v, stage)).map(|(k, _)| k.clone())
                 .ok_or_else(|| error("ResourceNotFoundException", format!("Secrets Manager can't find the specified secret value for staging label: {stage}")))?,
         };
+        if s["versions"][&id]["empty"] == true {
+            return Err(error("ResourceNotFoundException", format!("Secrets Manager can't find the specified secret value for staging label: {stage}")));
+        }
         let data = self.value(&s, &id, scope)?;
         // AWS records the day of the last read, not the time.
         let today = now_ms() / DAY * DAY;
@@ -359,7 +485,12 @@ impl Secrets {
                 Ok(out)
             }
             "GetRandomPassword" => password(input),
-            // Rotation runs a Lambda function on a schedule.
+            "CancelRotateSecret" => {
+                let mut s = self.live(input, scope)?;
+                s["rotation"]["on"] = json!(false);
+                self.save(&s, scope)?;
+                Ok(ids(&s))
+            }
             _ => Err(AwsError::not_implemented(format!("secretsmanager:{op}"))),
         }
     }

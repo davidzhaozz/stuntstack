@@ -1,0 +1,109 @@
+//! What agents, functions and tasks share: the containers this emulator starts.
+use crate::{docker::Docker, error::Result, kv::Kv};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub struct Containers {
+    pub docker: Docker,
+    /// Marks the containers that belong to this data folder.
+    label: String,
+    pub in_container: bool,
+    pub port: u16,
+    /// Where SDKs send X-Ray segments.
+    pub xray_port: u16,
+}
+
+/// How a new container is connected, and where it finds this emulator.
+pub struct Link {
+    /// The network to join, when the emulator runs in Docker itself.
+    pub network: Option<String>,
+    pub host: String,
+    pub settings: Value,
+    ports: [String; 2],
+}
+
+impl Link {
+    /// Inside a container, 127.0.0.1 is the container itself. Settings such as queue URLs that
+    /// point at this emulator are changed to an address that works there.
+    pub fn local(&self, value: &str) -> String {
+        let mut out = value.to_string();
+        for (name, port) in ["127.0.0.1", "localhost"].iter().flat_map(|n| self.ports.iter().map(move |p| (n, p))) {
+            let from = format!("//{name}:{port}");
+            let to = format!("//{}:{}", self.host, self.ports[0]);
+            let mut at = 0;
+            while let Some(i) = out[at..].find(&from).map(|i| i + at) {
+                // Port 4566 must not match 45660.
+                if out[i + from.len()..].starts_with(|c: char| c.is_ascii_digit()) {
+                    at = i + from.len();
+                } else {
+                    out.replace_range(i..i + from.len(), &to);
+                    at = i + to.len();
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Containers {
+    pub fn new(kv: &Kv, in_container: bool, port: u16, xray_port: u16) -> Result<Arc<Containers>> {
+        let instance = match kv.get("instance", "id")? {
+            Some(v) => v.as_str().unwrap_or("").to_string(),
+            None => {
+                let id = uuid::Uuid::new_v4().simple().to_string();
+                kv.put("instance", "id", &json!(id))?;
+                id
+            }
+        };
+        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("homecloud.instance={instance}"), in_container, port, xray_port }))
+    }
+
+    /// Removes every container this emulator started, including any left by a crash.
+    pub async fn remove_all(&self) {
+        let ids = self.docker.labelled(&self.label).await.unwrap_or_default();
+        futures_util::future::join_all(ids.iter().map(|id| self.docker.remove(id))).await;
+    }
+
+    pub fn labels(&self, kind: &str, name: &str) -> Value {
+        let (label, value) = self.label.split_once('=').unwrap();
+        let kind = format!("homecloud.{kind}");
+        json!({label: value, kind: name})
+    }
+
+    /// This emulator's network and address, when it runs in Docker itself.
+    async fn own_network(&self) -> std::result::Result<(String, String), String> {
+        let host = std::fs::read_to_string("/etc/hostname").map_err(|e| e.to_string())?;
+        let me = self.docker.inspect(host.trim()).await?;
+        me["NetworkSettings"]["Networks"].as_object().and_then(|n| n.iter().next())
+            .and_then(|(name, v)| Some((name.clone(), v["IPAddress"].as_str().filter(|ip| !ip.is_empty())?.to_string())))
+            .ok_or("The emulator's own container has no network".into())
+    }
+
+    pub async fn link(&self) -> std::result::Result<Link, String> {
+        let mut settings = json!({"NanoCpus": 2_000_000_000u64, "Init": true});
+        let inside = self.port.to_string();
+        // The port on this computer, which compose.yaml may map to another one in the container.
+        let ports = [inside.clone(), std::env::var("HOMECLOUD_PUBLIC_PORT").ok().filter(|p| !p.is_empty()).unwrap_or(inside)];
+        if self.in_container {
+            // An IP address, because SDKs put bucket names in front of host names.
+            let (network, host) = self.own_network().await?;
+            settings["NetworkMode"] = json!(network);
+            return Ok(Link { network: Some(network), host, settings, ports });
+        }
+        if cfg!(target_os = "linux") {
+            settings["ExtraHosts"] = json!(["host.docker.internal:host-gateway"]);
+        }
+        Ok(Link { network: None, host: "host.docker.internal".into(), settings, ports })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_addresses() {
+        let l = Link { network: None, host: "h".into(), settings: json!({}), ports: ["4566".into(), "5000".into()] };
+        assert_eq!(l.local("http://127.0.0.1:4566/0/q,http://localhost:5000/x"), "http://h:4566/0/q,http://h:4566/x");
+        assert_eq!(l.local("http://localhost:45660 http://localhost:3000"), "http://localhost:45660 http://localhost:3000");
+    }
+}

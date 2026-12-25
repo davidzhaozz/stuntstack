@@ -6,6 +6,7 @@ use crate::{
     pattern, query,
     recent::Recent,
     sqs::{Outgoing, Sqs},
+    targets::Targets,
     util::{iso, now_ms, reach, url_encode},
 };
 use axum::{body::Body, http::{Request, Response}};
@@ -21,6 +22,7 @@ const MAX_BYTES: usize = 256 << 10;
 pub struct Sns {
     kv: Arc<Kv>,
     sqs: Arc<Sqs>,
+    targets: Arc<Targets>,
     http: reqwest::Client,
     in_container: bool,
     /// This emulator's address, for confirmation links.
@@ -42,11 +44,11 @@ fn on(topic: &Value, name: &str) -> bool {
 }
 
 impl Sns {
-    pub fn new(kv: Arc<Kv>, sqs: Arc<Sqs>, in_container: bool, base: String) -> Arc<Sns> {
+    pub fn new(kv: Arc<Kv>, targets: Arc<Targets>, in_container: bool, base: String) -> Arc<Sns> {
         let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(15)).build().expect("HTTP client");
         // Starting from the clock keeps sequence numbers rising across restarts.
         let sequence = AtomicU64::new(now_ms() as u64 * 1000);
-        Arc::new(Sns { kv, sqs, http, in_container, base, recent: Recent::default(), seen: Mutex::default(), sequence })
+        Arc::new(Sns { kv, sqs: targets.sqs.clone(), targets, http, in_container, base, recent: Recent::default(), seen: Mutex::default(), sequence })
     }
 
     pub async fn handle(self: &Arc<Self>, req: Request<Body>, scope: Option<&Scope>, request_id: &str) -> Response<Body> {
@@ -253,9 +255,10 @@ impl Sns {
         let fits = match protocol {
             "sqs" => to.starts_with("arn:aws:sqs:"),
             "http" | "https" => to.starts_with(&format!("{protocol}://")) && to.parse::<reqwest::Url>().is_ok(),
+            "lambda" => to.starts_with("arn:aws:lambda:"),
             "email" | "email-json" => to.contains('@'),
             "sms" => !to.is_empty(),
-            "lambda" | "firehose" | "application" => return Err(AwsError::not_implemented(format!("The SNS protocol {protocol}"))),
+            "firehose" | "application" => return Err(AwsError::not_implemented(format!("The SNS protocol {protocol}"))),
             _ => return Err(invalid(format!("Invalid protocol type: {protocol}"))),
         };
         if !fits {
@@ -416,6 +419,19 @@ impl Sns {
                         body: &body, attributes: raw.then_some(&passed), group, dedup: dedup.as_deref().filter(|_| fifo_queue), ..Default::default()
                     }));
                     let error = sent.err().map(|e| e.message);
+                    if error.is_some() {
+                        self.dead_letter(&s, &body);
+                    }
+                    self.recent.delivered(&id, &to, None, error.as_deref());
+                }
+                "lambda" => {
+                    let mut about = json!({"Type": "Notification", "MessageId": id, "TopicArn": arn, "Subject": subject, "Message": text, "Timestamp": at, "SignatureVersion": "1", "Signature": "LOCAL",
+                        "SigningCertUrl": format!("{}/none.pem", self.base), "UnsubscribeUrl": format!("{}/?Action=Unsubscribe&SubscriptionArn={}", self.base, url_encode(s["arn"].as_str().unwrap())), "MessageAttributes": {}});
+                    for (k, a) in &attributes {
+                        about["MessageAttributes"][k] = json!({"Type": a["DataType"], "Value": if a["StringValue"].is_null() { &a["BinaryValue"] } else { &a["StringValue"] }});
+                    }
+                    let event = json!({"Records": [{"EventSource": "aws:sns", "EventVersion": "1.0", "EventSubscriptionArn": s["arn"], "Sns": about}]}).to_string();
+                    let error = self.targets.send(&to, &event, Default::default()).err();
                     if error.is_some() {
                         self.dead_letter(&s, &body);
                     }

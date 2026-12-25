@@ -1,6 +1,7 @@
 //! Amazon S3's REST API.
 mod ingest;
 mod list;
+mod notify;
 pub mod store;
 
 use crate::{
@@ -63,9 +64,22 @@ pub struct Ctx {
     query: Vec<(String, String)>,
     headers: HeaderMap,
     region: String,
+    account: String,
 }
 
 impl Ctx {
+    fn notify(&self, event: &str, key: &str, o: Option<&Object>, version: Option<&str>) {
+        notify::send(&self.store, (&self.bucket, &self.account), event, key, o, version);
+    }
+
+    /// Deletes an object and tells whoever wants to know.
+    fn delete(&self, key: &str, version: Option<&str>) -> Result<store::Deleted> {
+        let d = self.store.delete(&self.bucket, key, version)?;
+        let marked = d.delete_marker && version.is_none();
+        self.notify(if marked { "ObjectRemoved:DeleteMarkerCreated" } else { "ObjectRemoved:Delete" }, key, None, d.version_id.as_deref());
+        Ok(d)
+    }
+
     fn q(&self, name: &str) -> Option<&str> {
         self.query.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
@@ -145,6 +159,7 @@ pub(crate) async fn handle(
             key,
             query,
             headers: parts.headers,
+            account: scope.as_ref().map_or("000000000000", |s| s.account()).into(),
             region: scope.map_or("us-east-1".into(), |s| s.region),
         };
         route(cx, body).await
@@ -197,7 +212,7 @@ async fn route(cx: Ctx, body: Body) -> Result<Response<Body>> {
             if cx.h("if-match").is_some() {
                 return Err(AwsError::not_implemented("Conditional delete"));
             }
-            let d = cx.store.delete(&cx.bucket, &cx.key, cx.version())?;
+            let d = cx.delete(&cx.key, cx.version())?;
             let mut r = Response::builder().status(204);
             if let Some(v) = d.version_id {
                 r = r.header("x-amz-version-id", v);
@@ -318,7 +333,16 @@ async fn bucket_setting(cx: &Ctx, method: &str, kind: &str, body: Body) -> Resul
         ))),
         ("GET", "accelerate") => Ok(xml_ok("AccelerateConfiguration", String::new())),
         ("GET", "logging") => Ok(xml_ok("BucketLoggingStatus", String::new())),
-        ("GET", "notification") => Ok(xml_ok("NotificationConfiguration", String::new())),
+        ("GET", "notification") => Ok(match cx.store.config(&cx.bucket, kind)? {
+            Some(text) => Response::builder().header("content-type", "application/xml").body(Body::from(text)).unwrap(),
+            None => xml_ok("NotificationConfiguration", String::new()),
+        }),
+        ("PUT", "notification") => {
+            let text = ingest::read_text(&cx.headers, body).await?;
+            notify::check(&cx.store, &cx.bucket, &text)?;
+            cx.store.set_config(&cx.bucket, kind, Some(&text))?;
+            Ok(empty(200))
+        }
         ("GET", "requestPayment") => Ok(xml_ok("RequestPaymentConfiguration", tag("Payer", "BucketOwner"))),
         ("GET", "object-lock") => err(404, "ObjectLockConfigurationNotFoundError", "Object Lock configuration does not exist for this bucket"),
         ("GET", "replication") => err(404, "ReplicationConfigurationNotFoundError", "The replication configuration was not found"),
@@ -340,7 +364,7 @@ async fn delete_many(cx: &Ctx, body: Body) -> Result<Response<Body>> {
     for o in wanted {
         let key = child(o, "Key").unwrap_or("");
         let version = child(o, "VersionId").filter(|v| !v.is_empty());
-        match cx.store.delete(&cx.bucket, key, version) {
+        match cx.delete(key, version) {
             Ok(_) if quiet => {}
             Ok(d) => {
                 x += "<Deleted>";
@@ -429,6 +453,7 @@ async fn put(cx: &Ctx, body: Body) -> Result<Response<Body>> {
     let Ingested { blob, size, md5, checksum } = ingest::receive(&cx.store, &cx.headers, body, Alg::Crc64Nvme).await?;
     let o = Object { key: cx.key.clone(), size, etag: md5, attrs, checksum: Some(checksum), ..Default::default() };
     let o = cx.store.put(&cx.bucket, o, blob, &cond)?;
+    cx.notify("ObjectCreated:Put", &o.key, Some(&o), Some(&o.version_id));
     let r = Response::builder().header("etag", quoted(&o.etag));
     Ok(checksum_header(version_header(r, &o), &o.checksum).body(Body::empty()).unwrap())
 }
@@ -491,6 +516,7 @@ async fn copy(cx: &Ctx) -> Result<Response<Body>> {
     let got = ingest::copy_range(&cx.store, &src.blob, 0, src.size, alg).await?;
     let o = Object { key: cx.key.clone(), size: got.size, etag: got.md5, attrs, checksum: Some(got.checksum), ..Default::default() };
     let o = cx.store.put(&cx.bucket, o, got.blob, &write_cond(&cx.headers)?)?;
+    cx.notify("ObjectCreated:Copy", &o.key, Some(&o), Some(&o.version_id));
     let mut res = xml_ok("CopyObjectResult", tag("LastModified", iso(o.modified)) + &tag("ETag", quoted(&o.etag)) + &checksum_tags(&o.checksum));
     for (name, v) in [("x-amz-version-id", &o.version_id), ("x-amz-copy-source-version-id", &src.version_id)] {
         if v != "null" {
@@ -666,6 +692,7 @@ async fn complete_upload(cx: &Ctx, body: Body) -> Result<Response<Body>> {
     let size = parts.iter().map(|p| p.size).sum();
     let o = Object { key: cx.key.clone(), size, etag, attrs: u.attrs, checksum: Some(checksum), ..Default::default() };
     let o = cx.store.finish_upload(&cx.bucket, &u.id, Some((o, blob, write_cond(&cx.headers)?)))?.expect("an object was published");
+    cx.notify("ObjectCreated:CompleteMultipartUpload", &o.key, Some(&o), Some(&o.version_id));
     let mut res = xml_ok("CompleteMultipartUploadResult", tag("Location", format!("/{}/{}", cx.bucket, crate::util::url_encode(&cx.key)))
         + &tag("Bucket", &cx.bucket) + &tag("Key", &cx.key) + &tag("ETag", quoted(&o.etag)) + &checksum_tags(&o.checksum));
     if o.version_id != "null" {
@@ -821,9 +848,14 @@ async fn object_tagging(cx: &Ctx, method: &str, body: Body) -> Result<Response<B
                     .collect()
             };
             cx.store.set_tags(&cx.bucket, &o, check_tags(tags)?)?;
+            cx.notify("ObjectTagging:Put", &o.key, Some(&o), Some(&o.version_id));
             Ok(empty(200))
         }
-        "DELETE" => cx.store.set_tags(&cx.bucket, &o, vec![]).map(|_| empty(204)),
+        "DELETE" => {
+            cx.store.set_tags(&cx.bucket, &o, vec![])?;
+            cx.notify("ObjectTagging:Delete", &o.key, Some(&o), Some(&o.version_id));
+            Ok(empty(204))
+        }
         _ => Err(AwsError::not_implemented(format!("S3 {method} object tagging"))),
     }
 }
@@ -842,6 +874,12 @@ async fn restore(cx: &Ctx, body: Body) -> Result<Response<Body>> {
         .ok_or_else(|| AwsError::new(400, "MalformedXML", "Days must be a positive number"))?;
     let already = !is_archived(&o);
     cx.store.set_restored(&cx.bucket, &o, now_ms() + days * 86_400_000)?;
+    if !already {
+        // Restores finish at once here.
+        for e in ["ObjectRestore:Post", "ObjectRestore:Completed"] {
+            cx.notify(e, &o.key, Some(&o), Some(&o.version_id));
+        }
+    }
     Ok(empty(if already { 200 } else { 202 }))
 }
 

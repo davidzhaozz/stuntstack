@@ -223,6 +223,12 @@ export COMPOSE_PROFILES=$addons
 save_env
 say "Add-ons: ${addons:-none}"
 
+# Another program may already use the X-Ray port. Our own container using it is fine.
+if [ -z "${HOMECLOUD_XRAY_PORT:-}" ] && ! compose port homecloud 2000 >/dev/null 2>&1 && (exec 3<>/dev/tcp/127.0.0.1/2000) 2>/dev/null; then
+  export HOMECLOUD_XRAY_PORT=12000
+  say "Port 2000 is in use, so X-Ray traces from your computer go to port 12000: export AWS_XRAY_DAEMON_ADDRESS=127.0.0.1:12000"
+fi
+
 step "Building and starting (the first time takes a few minutes)"
 compose build --quiet homecloud
 for name in $addon_names; do
@@ -362,7 +368,7 @@ step "Ready"
 say "Web interface:  $base/_console/"
 say "Your code:      export AWS_ENDPOINT_URL=$base AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test"
 [ -z "$addons" ] || say "Add-ons:        $addons (addresses are on the Add-ons page)"
-say "Working today:  S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Bedrock models and AgentCore Runtime. Other services answer 'NotImplemented' until they are built."
+say "Working today:  S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock models and AgentCore Runtime. Other services answer 'NotImplemented' until they are built."
 if [ -n "$open_page" ]; then
   if [ "$os" = Darwin ]; then open "$base/_console/"; elif have xdg-open; then xdg-open "$base/_console/" >/dev/null 2>&1 || true; fi
 fi

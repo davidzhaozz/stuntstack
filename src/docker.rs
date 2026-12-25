@@ -39,7 +39,7 @@ impl Docker {
 
     async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<(StatusCode, bytes::Bytes)> {
         let Some(client) = &self.client else {
-            return Err("Docker was not found. Agents run as containers, so Docker has to be running.".into());
+            return Err("Docker was not found. Agents, functions and tasks run as containers, so Docker has to be running.".into());
         };
         let mut req = client.request(method, format!("http://docker{path}"));
         if let Some(b) = body {
@@ -80,6 +80,21 @@ impl Docker {
         Ok(())
     }
 
+    /// Like `ensure_image`, but also makes sure the image is for this kind of processor.
+    pub async fn ensure_platform(&self, image: &str, arch: Option<&str>) -> Result<()> {
+        self.ensure_image(image).await?;
+        let Some(arch) = arch else { return Ok(()) };
+        let has = self.call(Method::GET, &format!("/images/{image}/json"), None).await?;
+        if has["Architecture"] == arch {
+            return Ok(());
+        }
+        let (status, body) = self.send(Method::POST, &format!("/images/create?fromImage={}&platform=linux/{arch}", crate::util::url_encode(image)), None).await?;
+        if !status.is_success() || String::from_utf8_lossy(&body).contains("\"error\"") {
+            return Err(format!("The image {image} is for {}, but the function asks for {arch}", has["Architecture"].as_str().unwrap_or("another processor")));
+        }
+        Ok(())
+    }
+
     pub async fn create(&self, body: Value) -> Result<String> {
         let v = self.call(Method::POST, "/containers/create", Some(body)).await?;
         v["Id"].as_str().map(String::from).ok_or("Docker did not return a container ID".into())
@@ -101,6 +116,45 @@ impl Docker {
     pub async fn logs(&self, id: &str, tail: u32) -> Result<String> {
         let (_, b) = self.send(Method::GET, &format!("/containers/{id}/logs?stdout=1&stderr=1&tail={tail}"), None).await?;
         Ok(unframe(&b))
+    }
+    /// Unpacks a tar file into a container.
+    pub async fn unpack(&self, id: &str, to: &str, tar: Vec<u8>) -> Result<()> {
+        let Some(client) = &self.client else { return Err("Docker was not found".into()) };
+        let r = client.put(format!("http://docker/containers/{id}/archive?path={}", crate::util::url_encode(to))).header("content-type", "application/x-tar").body(tar).send().await.map_err(|e| e.to_string())?;
+        if r.status().is_success() { Ok(()) } else { Err(r.text().await.unwrap_or_default()) }
+    }
+    /// Waits for a container to stop, and returns its exit code.
+    pub async fn wait(&self, id: &str) -> Result<i64> {
+        Ok(self.call(Method::POST, &format!("/containers/{id}/wait"), None).await?["StatusCode"].as_i64().unwrap_or(0))
+    }
+    /// Passes on each line a container prints, until it stops.
+    pub async fn follow(&self, id: &str, mut line: impl FnMut(String)) -> Result<()> {
+        use futures_util::StreamExt;
+        let Some(client) = &self.client else { return Err("Docker was not found".into()) };
+        let r = client.get(format!("http://docker/containers/{id}/logs?stdout=1&stderr=1&follow=1")).send().await.map_err(|e| e.to_string())?;
+        let (mut raw, mut body) = (vec![], r.bytes_stream());
+        // One unfinished line for each of standard output and error.
+        let mut parts: [Vec<u8>; 3] = Default::default();
+        while let Some(Ok(b)) = body.next().await {
+            raw.extend_from_slice(&b);
+            while raw.len() >= 8 {
+                let n = u32::from_be_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
+                if raw.len() < 8 + n {
+                    break;
+                }
+                let part = &mut parts[(raw[0] as usize).min(2)];
+                part.extend_from_slice(&raw[8..8 + n]);
+                raw.drain(..8 + n);
+                while let Some(end) = part.iter().position(|b| *b == b'\n') {
+                    let text: Vec<u8> = part.drain(..=end).collect();
+                    line(String::from_utf8_lossy(&text[..end]).trim_end_matches('\r').to_string());
+                }
+            }
+        }
+        for p in parts.iter().filter(|p| !p.is_empty()) {
+            line(String::from_utf8_lossy(p).into_owned());
+        }
+        Ok(())
     }
 }
 

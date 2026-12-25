@@ -206,7 +206,7 @@ impl Sqs {
         self.queue(&format!("arn:aws:sqs:{}:{account}:{name}", scope.region))
     }
 
-    async fn call(&self, op: &str, input: &Value, scope: &Scope, host: &str) -> Result<Value> {
+    pub async fn call(&self, op: &str, input: &Value, scope: &Scope, host: &str) -> Result<Value> {
         let url = |q: &Value| format!("http://{host}/{}/{}", q["account"].as_str().unwrap_or(""), q["name"].as_str().unwrap_or(""));
         match op {
             "CreateQueue" => Ok(json!({"QueueUrl": url(&self.create(input, scope)?)})),

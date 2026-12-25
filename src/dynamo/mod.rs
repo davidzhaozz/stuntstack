@@ -960,7 +960,7 @@ impl Dynamo {
 
     // ---- streams ----
 
-    fn streams(&self, op: &str, input: &Value, scope: &Scope) -> Result<Value> {
+    pub fn streams(&self, op: &str, input: &Value, scope: &Scope) -> Result<Value> {
         let missing = || error("ResourceNotFoundException", "Requested resource not found: Stream not found");
         let find = |arn: &str| -> Result<Value> {
             let table = arn.split_once("/stream/").map_or("", |a| a.0);

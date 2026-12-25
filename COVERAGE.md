@@ -10,38 +10,37 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Cannot copy | 237 | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | 28 | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 
-- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Bedrock through Ollama, and the AgentCore Runtime
-- **Stage 3:** Lambda, API Gateway, logs and X-Ray
+- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime
 - **Stage 4:** ECS and Fargate with sidecars
 - **Stage 5:** Step Functions, EventBridge Scheduler and Pipes
 - **Stage 6:** The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser
-- **Stage 7:** Databases, caches, sign-in and email
+- **Stage 7:** Databases, caches, sign-in, email, and CloudWatch metrics
 - **Stage 8:** Only when a project needs it
 
 ## Close match
 
 | Service | Stage | How it works here | What to know |
 |---|---|---|---|
-| S3 | Built | Our own code, files on disk | Policies, CORS and lifecycle are saved but not enforced; no ACLs, Object Lock or events yet |
+| S3 | Built | Our own code, files on disk | Policies, CORS and lifecycle are saved but not enforced; no ACLs or Object Lock yet |
 | STS | Built | Our own code | Roles must exist here to be assumed; trust policies and expiry are not enforced |
 | SQS | Built | Our own code | Standard, FIFO, dead-letter queues, delays |
 | SNS | Built | Our own code | Delivers to SQS, Lambda and HTTP; SMS and email are captured, not sent |
 | DynamoDB | Built | Our own code | Indexes, transactions, TTL and expressions; capacity limits are not simulated |
 | DynamoDB Streams | Built | Our own code |  |
 | EventBridge | Built | Our own code | Buses, rules, patterns, schedules, archive and replay; events from real AWS services appear only for services built here |
-| Secrets Manager | Built | Our own code | Rotation works once Lambda is built |
+| Secrets Manager | Built | Our own code | Rotation runs your own function |
 | SSM | Built | Our own code | Parameter Store only; managing servers is not covered |
 | KMS | Built | Our own code, real encryption | Keys are kept in software, not in secure hardware |
-| Lambda | 3 | AWS's public Lambda images in Docker | Layers, function URLs, queue and stream triggers; cold starts and scaling differ |
-| CloudWatch Logs | 3 | Our own code | Insights queries cover common commands only |
-| ApiGatewayV2 | 3 | Our own code | HTTP and WebSocket APIs |
-| ApiGatewayManagementApi | 3 | Our own code |  |
-| API Gateway | 3 | Our own code | REST APIs; mapping templates cover common uses |
-| XRay | 3 | Our own code | Accepts X-Ray SDK and OpenTelemetry traces; timeline and service map |
+| Lambda | Built | AWS's public Lambda images in Docker | Layers, function URLs, SQS and DynamoDB triggers; cold starts and scaling differ |
+| CloudWatch Logs | Built | Our own code | No Insights queries, subscription filters or metric filters yet |
+| ApiGatewayV2 | Built | Our own code | HTTP and WebSocket APIs |
+| ApiGatewayManagementApi | Built | Our own code |  |
+| API Gateway | Built | Our own code | REST APIs; mapping templates cover common uses; throttling and caching are not applied |
+| XRay | Built | Our own code | Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph |
 | ECS | 4 | Docker containers | Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks; no real autoscaling or VPC isolation |
 | ECR | 4 | A local image registry | No vulnerability scanning |
 | Step Functions | 5 | Our own workflow engine | Standard and Express, JSONPath and JSONata |
@@ -67,9 +66,9 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Bedrock | Started | Lists the models that are set up | No fine-tuning, provisioned capacity or evaluations |
 | Bedrock AgentCore | Started | Runtime works: your agent container, one per session. Stage 6: Memory, Identity, Code Interpreter, Browser | Containers isolate less than AWS's microVMs; long-term memory results differ; payments, evaluations and A/B tests are not covered |
 | Bedrock AgentCore Control | Started | Runtime and endpoints work. Stage 6: Memory, Gateway, Identity, tools | Policy, registry and payment features are not covered |
-| CloudWatch | 3 | Metrics and alarms | No anomaly detection; dashboards are stored only |
 | Elastic Load Balancing v2 | 4 | Local proxy for HTTP routing | Network load balancers are simplified |
 | Application Auto Scaling | 4 | Settings are stored | Nothing scales by itself |
+| CloudWatch | 7 | Metrics and alarms | No anomaly detection; dashboards are stored only |
 | Cognito Identity Provider | 7 | Sign-up, sign-in and real tokens | Hosted login page, social login and advanced security are limited |
 | Cognito Identity | 7 | Issues local credentials |  |
 | ACM | 7 | Self-signed certificates | Browsers will not trust them unless you add them |

@@ -6,8 +6,8 @@ use crate::{
     pattern,
     recent::Recent,
     schedule::{self, Schedule},
-    sns::Sns,
     sqs::{Outgoing, Sqs},
+    targets::{Extra, Targets},
     util::{iso, now_ms},
 };
 use axum::{body::Body, http::{Request, Response}};
@@ -26,7 +26,7 @@ const MAX_HOPS: u8 = 5;
 pub struct Events {
     kv: Arc<Kv>,
     sqs: Arc<Sqs>,
-    sns: Arc<Sns>,
+    targets: Arc<Targets>,
     archive: Mutex<Connection>,
     pub recent: Recent,
 }
@@ -56,17 +56,13 @@ fn parse_pattern(text: &str) -> Result<Value> {
 fn pick(from: &Value, names: &[&str]) -> Value {
     Value::Object(names.iter().filter(|n| !from[**n].is_null()).map(|n| (n.to_string(), from[*n].clone())).collect())
 }
-fn supported(arn: &str) -> bool {
-    arn.starts_with("arn:aws:sqs:") || arn.starts_with("arn:aws:sns:") || (arn.starts_with("arn:aws:events:") && arn.contains(":event-bus/"))
-}
-
 impl Events {
-    pub fn open(data_dir: &Path, kv: Arc<Kv>, sqs: Arc<Sqs>, sns: Arc<Sns>) -> Result<Arc<Events>> {
+    pub fn open(data_dir: &Path, kv: Arc<Kv>, targets: Arc<Targets>) -> Result<Arc<Events>> {
         let db = Connection::open(data_dir.join("events.db"))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS archived(archive TEXT NOT NULL, at INTEGER NOT NULL, event TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS by_time ON archived(archive, at);")?;
-        Ok(Arc::new(Events { kv, sqs, sns, archive: Mutex::new(db), recent: Recent::default() }))
+        Ok(Arc::new(Events { kv, sqs: targets.sqs.clone(), targets, archive: Mutex::new(db), recent: Recent::default() }))
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -279,7 +275,7 @@ impl Events {
                 let new = input["Targets"].as_array().filter(|t| !t.is_empty()).ok_or_else(|| invalid("Parameter Targets is required."))?;
                 for t in new {
                     let (id, to) = (need(t, "Id")?, need(t, "Arn")?);
-                    if !supported(to) {
+                    if !Targets::supported(to) {
                         return Err(AwsError::not_implemented(format!("Sending events to {to}")));
                     }
                     if ["Input", "InputPath", "InputTransformer"].iter().filter(|k| !t[**k].is_null()).count() > 1 {
@@ -424,6 +420,15 @@ impl Events {
         }
     }
 
+    /// An event that another service here sends to a bus.
+    pub fn from_service(&self, bus: &str, source: &str, kind: &str, resources: Value, detail: Value) {
+        let mut part = bus.split(':').skip(3);
+        let (region, account) = (part.next().unwrap_or(""), part.next().unwrap_or(""));
+        let event = envelope(source, kind, account, region, now_ms(), resources, detail);
+        self.recent.add(event["id"].as_str().unwrap_or(""), json!({"bus": bus, "event": event}));
+        self.put(bus, &event, 0);
+    }
+
     fn run(&self, r: &Value, event: &Value, hops: u8) {
         let (id, rule) = (event["id"].as_str().unwrap_or(""), r["Name"].as_str().unwrap_or(""));
         let targets = r["Targets"].as_array().unwrap();
@@ -436,10 +441,8 @@ impl Events {
                     self.put(to, event, hops + 1);
                     continue;
                 }
-            } else if to.starts_with("arn:aws:sns:") {
-                self.sns.publish(to, &json!({"Message": body})).map(drop).map_err(|e| e.message)
             } else {
-                self.sqs.queue(to).and_then(|q| self.sqs.send(&q, Outgoing { body: &body, group: t["SqsParameters"]["MessageGroupId"].as_str(), ..Default::default() })).map(drop).map_err(|e| e.message)
+                self.targets.send(to, &body, Extra { group: t["SqsParameters"]["MessageGroupId"].as_str(), ..Default::default() })
             };
             self.recent.delivered(id, to, Some(rule), result.as_ref().err().map(String::as_str));
             if let (Err(why), Some(q)) = (result, t["DeadLetterConfig"]["Arn"].as_str().and_then(|a| self.sqs.queue(a).ok())) {

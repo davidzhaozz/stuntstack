@@ -98,6 +98,8 @@ pub async fn handle(app: &App, req: Request<Body>) -> Response<Body> {
                 Err(e) => bad(e),
             }
         }
+        (Method::GET, "lambda/status") => reply(200, app.lambda.status()),
+        (Method::GET, "apigateway/recent") => reply(200, app.api.recent.list()),
         (Method::GET, "sns/recent") => reply(200, app.sns.recent.list()),
         (Method::GET, "events/recent") => reply(200, app.events.recent.list()),
         (Method::POST, "sqs/messages") => {

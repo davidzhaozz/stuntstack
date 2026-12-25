@@ -84,6 +84,8 @@ pub struct Deleted {
 pub struct Store {
     db: Mutex<Connection>,
     blobs: PathBuf,
+    /// Where notifications go; set once everything has started.
+    pub targets: std::sync::OnceLock<std::sync::Arc<crate::targets::Targets>>,
     /// Held for the life of the process so two emulators never share a folder.
     _lock: File,
 }
@@ -218,7 +220,7 @@ impl Store {
         let db = Connection::open(root.join("meta.db"))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
         db.execute_batch(SCHEMA)?;
-        let store = Store { db: Mutex::new(db), blobs, _lock: lock };
+        let store = Store { db: Mutex::new(db), blobs, targets: Default::default(), _lock: lock };
         store.sweep()?;
         Ok(store)
     }

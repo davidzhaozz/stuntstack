@@ -22,6 +22,11 @@ fn frame(headers: &[(&str, &str)], payload: &[u8]) -> Bytes {
     out.into()
 }
 
+/// An event whose content is bytes rather than JSON.
+pub fn raw(kind: &str, content: &str, payload: &[u8]) -> Bytes {
+    frame(&[(":event-type", kind), (":content-type", content), (":message-type", "event")], payload)
+}
+
 pub fn event(kind: &str, payload: &Value) -> Bytes {
     frame(
         &[(":event-type", kind), (":content-type", "application/json"), (":message-type", "event")],

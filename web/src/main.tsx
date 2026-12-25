@@ -8,6 +8,10 @@ import { Dynamo } from './Dynamo'
 import { Events } from './Events'
 import { Sns } from './Sns'
 import { Sqs } from './Sqs'
+import { Gateway } from './Gateway'
+import { Lambda } from './Lambda'
+import { Logs } from './Logs'
+import { Xray } from './Xray'
 import { Iam } from './Iam'
 import { Kms } from './Kms'
 import { Parameters, Secrets } from './Secrets'
@@ -16,7 +20,7 @@ import { S3 } from './S3'
 import { Copy, Link, message } from './ui'
 import './style.css'
 
-const planned = ['Lambda', 'API Gateway', 'CloudWatch Logs', 'X-Ray', 'ECS and Fargate', 'Step Functions', 'AgentCore Memory, Gateway and Identity']
+const planned = ['ECS and Fargate', 'Step Functions', 'AgentCore Memory, Gateway and Identity']
 
 function Connect() {
   const url = location.origin.replace('localhost', '127.0.0.1')
@@ -62,6 +66,10 @@ function App() {
         <Link to="" aria-current={current('')}>Connect</Link>
         <Link to="models" aria-current={current('models')}>Models</Link>
         <Link to="addons" aria-current={current('addons')}>Add-ons</Link>
+        <Link to="lambda" aria-current={current('lambda')}>Lambda</Link>
+        <Link to="apigateway" aria-current={current('apigateway')}>API Gateway</Link>
+        <Link to="logs" aria-current={current('logs')}>CloudWatch Logs</Link>
+        <Link to="xray" aria-current={current('xray')}>X-Ray</Link>
         <Link to="s3" aria-current={current('s3')}>S3</Link>
         <Link to="dynamodb" aria-current={current('dynamodb')}>DynamoDB</Link>
         <Link to="sqs" aria-current={current('sqs')}>SQS</Link>
@@ -79,6 +87,10 @@ function App() {
         {error && <p className="error pad" role="alert">{error}</p>}
         {page === '' && <Connect />}
         {page === 'addons' && <Addons />}
+        {page === 'lambda' && <Lambda name={arg} />}
+        {page === 'apigateway' && <Gateway id={arg} />}
+        {page === 'logs' && <Logs name={arg} />}
+        {page === 'xray' && <Xray id={arg} />}
         {page === 's3' && <S3 bucket={arg} />}
         {page === 'bedrock' && settings && <Bedrock settings={settings} />}
         {page === 'sqs' && <Sqs name={arg} />}
@@ -91,7 +103,7 @@ function App() {
         {page === 'events' && <Events name={arg} />}
         {page === 'agentcore' && <AgentCore id={arg} />}
         {page === 'models' && settings && <Models settings={settings} onSaved={setSettings} />}
-        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
+        {!['', 's3', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs', 'xray'].includes(page) && <div className="page"><h1>Page not found</h1><p><Link to="">Go to Connect</Link></p></div>}
       </main>
     </>
   )

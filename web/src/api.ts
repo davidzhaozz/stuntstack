@@ -327,3 +327,103 @@ export const createIdentity = (kind: Identity['kind'], name: string, document: s
 export const deleteIdentity = (i: Identity) => iam(`Delete${i.kind}`, i.kind === 'Policy' ? { PolicyArn: i.arn } : { [`${i.kind}Name`]: i.name })
 export const attachPolicy = (i: Identity, arn: string, on: boolean) => iam(`${on ? 'Attach' : 'Detach'}${i.kind}Policy`, { [`${i.kind}Name`]: i.name, PolicyArn: arn })
 export const createAccessKey = async (user: string) => { const d = await iam('CreateAccessKey', { UserName: user }); return { id: text(d, 'AccessKeyId'), secret: text(d, 'SecretAccessKey') } }
+
+export type Fn = { FunctionName: string; FunctionArn: string; Runtime?: string; Handler?: string; Description: string; MemorySize: number; Timeout: number; LastModified: string; PackageType: string; State: string; StateReason?: string; Environment?: { Variables: Record<string, string> }; LoggingConfig?: { LogGroup: string } }
+const lambda = async (method: string, path: string, body?: unknown, headers?: Record<string, string>) => aws('lambda', method, path, body, headers)
+const FN = '/2015-03-31/functions'
+export const listFunctions = () => everything<Fn>(async Marker => (await lambda('GET', `${FN}/?MaxItems=50${Marker ? `&Marker=${Marker}` : ''}`)).json(), 'Functions', 'NextMarker')
+export const functionStatus = () => local<Record<string, { running: number; idle: number }>>('lambda/status')
+export type Trigger = { UUID: string; EventSourceArn: string; State: string; BatchSize: number; LastProcessingResult?: string }
+export async function functionDetail(name: string) {
+  const [code, triggers, urls] = await Promise.all([
+    lambda('GET', `${FN}/${name}`).then(r => r.json()), lambda('GET', `/2015-03-31/event-source-mappings/?FunctionName=${name}`).then(r => r.json()), lambda('GET', `/2021-10-31/functions/${name}/urls`).then(r => r.json()),
+  ])
+  return { download: code.Code.Location as string | undefined, image: code.Code.ImageUri as string | undefined, triggers: triggers.EventSourceMappings as Trigger[], urls: (urls.FunctionUrlConfigs as { FunctionUrl: string }[]).map(u => u.FunctionUrl) }
+}
+export type Ran = { ok: boolean; answer: string; log: string; ms: number }
+export async function invokeFunction(name: string, payload: string): Promise<Ran> {
+  const began = performance.now()
+  const r = await lambda('POST', `${FN}/${name}/invocations`, payload || '{}', { 'x-amz-log-type': 'Tail' })
+  const answer = await r.text()
+  const log = new TextDecoder().decode(Uint8Array.from(atob(r.headers.get('x-amz-log-result') ?? ''), c => c.charCodeAt(0)))
+  return { ok: !r.headers.get('x-amz-function-error'), answer, log, ms: Math.round(performance.now() - began) }
+}
+export const deleteFunction = (name: string) => lambda('DELETE', `${FN}/${name}`)
+
+/** A zip with one file, stored without compression. */
+function zip(name: string, content: string): string {
+  const data = new TextEncoder().encode(content), title = new TextEncoder().encode(name)
+  let crc = ~0
+  for (const b of data) { crc ^= b; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0) }
+  const n = (v: number, size: number) => Array.from({ length: size }, (_, i) => (v >>> (8 * i)) & 255)
+  const about = [...n(20, 2), ...n(0, 2), ...n(0, 2), ...n(0, 2), ...n(33, 2), ...n(~crc, 4), ...n(data.length, 4), ...n(data.length, 4), ...n(title.length, 2), ...n(0, 2)]
+  const file = [...n(0x04034b50, 4), ...about, ...title, ...data]
+  const list = [...n(0x02014b50, 4), ...n(0x0314, 2), ...about, ...n(0, 2), ...n(0, 2), ...n(0, 2), ...n(0o100644 * 65536, 4), ...n(0, 4), ...title]
+  const all = [...file, ...list, ...n(0x06054b50, 4), ...n(0, 4), ...n(1, 2), ...n(1, 2), ...n(list.length, 4), ...n(file.length, 4), ...n(0, 2)]
+  let s = ''
+  for (const b of all) s += String.fromCharCode(b)
+  return btoa(s)
+}
+export const createFunction = (name: string, runtime: string, code: string) => lambda('POST', FN, {
+  FunctionName: name, Runtime: runtime, Handler: 'index.handler', Role: 'arn:aws:iam::000000000000:role/local', Timeout: 30,
+  Code: { ZipFile: zip(runtime.startsWith('python') ? 'index.py' : 'index.mjs', code) },
+})
+
+const logs = json('logs', 'Logs_20140328')
+export type LogGroup = { logGroupName: string; storedBytes: number; retentionInDays?: number }
+export type LogEvent = { eventId: string; logStreamName: string; timestamp: number; message: string }
+export const listLogGroups = () => everything<LogGroup>(nextToken => logs('DescribeLogGroups', { nextToken }), 'logGroups', 'nextToken')
+/** The newest events since a moment. */
+export const findLogs = async (logGroupName: string, startTime: number, filterPattern: string): Promise<LogEvent[]> =>
+  (await everything<LogEvent>(nextToken => logs('FilterLogEvents', { logGroupName, startTime, filterPattern: filterPattern || undefined, nextToken }), 'events', 'nextToken')).slice(-500)
+export const deleteLogGroup = (logGroupName: string) => logs('DeleteLogGroup', { logGroupName })
+
+export type HttpApi = { id: string; name: string; kind: 'HTTP' | 'REST' | 'WebSocket'; url: string }
+export type Route = { method: string; path: string; to: string; access: string }
+export type ApiDetail = { stages: string[]; routes: Route[] }
+const gateway = async (path: string, method = 'GET') => aws('apigateway', method, path)
+const target = (uri = '') => uri.match(/:function:([^/]+)/)?.[1] ?? uri
+export async function listApis(): Promise<HttpApi[]> {
+  const [two, one] = await Promise.all([gateway('/v2/apis?maxResults=500').then(r => r.json()), gateway('/restapis?limit=500').then(r => r.json())])
+  type Two = { apiId: string; name: string; protocolType: string }
+  return [
+    ...(two.items as Two[]).map(a => ({ id: a.apiId, name: a.name, kind: a.protocolType === 'HTTP' ? 'HTTP' as const : 'WebSocket' as const })),
+    ...((one.item ?? []) as { id: string; name: string }[]).map(a => ({ id: a.id, name: a.name, kind: 'REST' as const })),
+  ].map(a => ({ ...a, url: `${a.kind === 'WebSocket' ? location.origin.replace('http', 'ws') : location.origin}/_api/${a.id}` })).sort((a, b) => a.name.localeCompare(b.name))
+}
+export async function apiDetail(a: HttpApi): Promise<ApiDetail> {
+  const get = async (p: string) => (await gateway(p)).json()
+  if (a.kind === 'REST') {
+    const [stages, resources] = await Promise.all([get(`/restapis/${a.id}/stages`), get(`/restapis/${a.id}/resources?embed=methods&limit=500`)])
+    type M = { authorizationType: string; apiKeyRequired?: boolean; methodIntegration?: { type: string; uri?: string } }
+    const routes = ((resources.item ?? []) as { path: string; resourceMethods?: Record<string, M> }[]).flatMap(r => Object.entries(r.resourceMethods ?? {}).map(([method, m]) =>
+      ({ method, path: r.path, to: m.methodIntegration?.uri ? target(m.methodIntegration.uri) : m.methodIntegration ? 'Fixed answer' : 'Nothing yet', access: [m.authorizationType !== 'NONE' && m.authorizationType, m.apiKeyRequired && 'API key'].filter(Boolean).join(', ') || 'Open' })))
+    return { stages: ((stages.item ?? []) as { stageName: string }[]).map(s => s.stageName), routes }
+  }
+  const [stages, routes, integrations] = await Promise.all(['stages', 'routes', 'integrations'].map(k => get(`/v2/apis/${a.id}/${k}?maxResults=500`)))
+  const to = Object.fromEntries((integrations.items as { integrationId: string; integrationUri?: string; integrationSubtype?: string }[]).map(i => [i.integrationId, i.integrationSubtype ?? target(i.integrationUri)]))
+  return {
+    stages: (stages.items as { stageName: string }[]).map(s => s.stageName),
+    routes: (routes.items as { routeKey: string; target?: string; authorizationType?: string }[]).map(r => {
+      const [method, path] = r.routeKey.includes(' ') ? r.routeKey.split(' ') : ['', r.routeKey]
+      return { method, path, to: to[r.target?.split('/')[1] ?? ''] ?? 'Nothing yet', access: !r.authorizationType || r.authorizationType === 'NONE' ? 'Open' : r.authorizationType }
+    }),
+  }
+}
+export const deleteApi = (a: HttpApi) => gateway(a.kind === 'REST' ? `/restapis/${a.id}` : `/v2/apis/${a.id}`, 'DELETE')
+export type ApiCall = { id: string; api: string; at: string; method: string; path: string; stage: string; status: number; ms: number }
+export const apiCalls = () => local<ApiCall[]>('apigateway/recent')
+export async function tryApi(url: string, method: string, body: string) {
+  const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body || undefined })
+  return { status: r.status, headers: [...r.headers].map(([k, v]) => `${k}: ${v}`).join('\n'), body: await r.text() }
+}
+
+export type TraceSummary = { Id: string; Duration: number; HasFault: boolean; HasError: boolean; HasThrottle: boolean; Http?: { HttpURL?: string; HttpMethod?: string; HttpStatus?: number }; EntryPoint?: { Name: string } }
+export type Segment = { id: string; parent_id?: string; name: string; origin?: string; namespace?: string; start_time: number; end_time?: number; in_progress?: boolean; fault?: boolean; error?: boolean; throttle?: boolean; subsegments?: Segment[]; [k: string]: unknown }
+const xray = async (path: string, body: unknown) => (await aws('xray', 'POST', path, body)).json()
+export const listTraces = async (FilterExpression: string): Promise<TraceSummary[]> => {
+  const now = Date.now() / 1000
+  return everything<TraceSummary>(NextToken => xray('/TraceSummaries', { StartTime: now - 6 * 3600, EndTime: now + 60, FilterExpression: FilterExpression || undefined, NextToken }), 'TraceSummaries')
+}
+export const getTrace = async (id: string): Promise<Segment[]> =>
+  ((await xray('/Traces', { TraceIds: [id] })).Traces[0]?.Segments ?? []).map((s: { Document: string }) => JSON.parse(s.Document))

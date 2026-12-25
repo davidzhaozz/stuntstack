@@ -1,7 +1,7 @@
 //! Bedrock AgentCore Runtime: runs your agent's container, one per session.
 use crate::{
     Scope,
-    docker::Docker,
+    containers::Containers,
     error::{AwsError, Result, err},
     kv::Kv,
     util::{iso, now_ms, url_decode},
@@ -58,13 +58,9 @@ type Key = (String, u64, String);
 
 pub struct AgentCore {
     kv: Arc<Kv>,
-    docker: Docker,
+    containers: Arc<Containers>,
     http: reqwest::Client,
     sessions: Mutex<HashMap<Key, Arc<Session>>>,
-    /// Marks the containers this copy of the emulator started.
-    label: String,
-    in_container: bool,
-    port: u16,
 }
 
 fn invalid(m: impl Into<String>) -> AwsError {
@@ -120,31 +116,14 @@ fn check_config(c: &Value) -> Result<()> {
 }
 
 impl AgentCore {
-    pub fn new(kv: Arc<Kv>, in_container: bool, port: u16) -> Result<Arc<AgentCore>> {
-        let instance = match kv.get("instance", "id")? {
-            Some(v) => v.as_str().unwrap_or("").to_string(),
-            None => {
-                let id = uuid::Uuid::new_v4().simple().to_string();
-                kv.put("instance", "id", &json!(id))?;
-                id
-            }
-        };
+    pub fn new(kv: Arc<Kv>, containers: Arc<Containers>) -> Result<Arc<AgentCore>> {
         let http = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).build()
             .map_err(|e| AwsError::new(500, "InternalServerException", e.to_string()))?;
-        Ok(Arc::new(AgentCore {
-            kv, docker: Docker::new(), http, sessions: Mutex::default(), label: format!("homecloud.instance={instance}"), in_container, port,
-        }))
+        Ok(Arc::new(AgentCore { kv, containers, http, sessions: Mutex::default() }))
     }
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<Key, Arc<Session>>> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Removes every container this emulator started, including any left by a crash.
-    pub async fn remove_all(&self) {
-        self.sessions().clear();
-        let ids = self.docker.labelled(&self.label).await.unwrap_or_default();
-        futures_util::future::join_all(ids.iter().map(|id| self.docker.remove(id))).await;
     }
 
     /// Finishes interrupted work, then ends sessions that are idle or too old.
@@ -183,7 +162,7 @@ impl AgentCore {
     async fn end(&self, key: &Key) -> bool {
         let Some(s) = self.sessions().remove(key) else { return false };
         if let Some(r) = s.running.lock().await.take() {
-            let _ = self.docker.remove(&r.container).await;
+            let _ = self.containers.docker.remove(&r.container).await;
         }
         true
     }
@@ -344,7 +323,7 @@ impl AgentCore {
             let Ok(r) = me.find(&id) else { return };
             let version = latest(&r);
             let image = image_of(&r["versions"][version.to_string()]);
-            let result = me.docker.ensure_image(&image).await;
+            let result = me.containers.docker.ensure_image(&image).await;
             // Look again: it may have been deleted or updated in the meantime.
             let Ok(mut r) = me.find(&id) else { return };
             if latest(&r) != version {
@@ -392,10 +371,10 @@ impl AgentCore {
             // Holding this lock makes simultaneous first calls share one container.
             let mut running = session.running.lock().await;
             if let Some(old) = running.as_ref()
-                && !self.docker.inspect(&old.container).await.is_ok_and(|c| c["State"]["Running"] == true)
+                && !self.containers.docker.inspect(&old.container).await.is_ok_and(|c| c["State"]["Running"] == true)
             {
                 let old = running.take().unwrap();
-                let _ = self.docker.remove(&old.container).await;
+                let _ = self.containers.docker.remove(&old.container).await;
             }
             if running.is_none() {
                 match self.start(&session, config, &p).await {
@@ -423,9 +402,23 @@ impl AgentCore {
                 req = req.header(k, v);
             }
         }
-        let res = req.body(payload).send().await.map_err(|e| {
-            agent_error(if e.is_timeout() { "The agent did not answer in time".to_string() } else { format!("The connection to the agent failed: {e}") })
-        })?;
+        let res = match req.body(payload).send().await {
+            Ok(r) => r,
+            Err(e) if e.is_timeout() => return Err(agent_error("The agent did not answer in time")),
+            Err(e) => {
+                // A crashing container counts as running for a moment longer. Waiting for its end
+                // makes sure the next call gets a new one.
+                let id = session.running.lock().await.as_ref().map(|r| r.container.clone());
+                for _ in 0..20 {
+                    let Some(id) = &id else { break };
+                    if !self.containers.docker.inspect(id).await.is_ok_and(|c| c["State"]["Running"] == true) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                return Err(agent_error(format!("The connection to the agent failed: {e}")));
+            }
+        };
         let status = res.status().as_u16();
         // MCP uses status codes as part of its protocol, so those pass through.
         if status >= 400 && !p.mcp {
@@ -462,19 +455,10 @@ impl AgentCore {
         (s.clone(), InUse(s))
     }
 
-    /// This emulator's network and address, when it runs in Docker itself.
-    async fn own_network(&self) -> std::result::Result<(String, String), String> {
-        let host = std::fs::read_to_string("/etc/hostname").map_err(|e| e.to_string())?;
-        let me = self.docker.inspect(host.trim()).await?;
-        me["NetworkSettings"]["Networks"].as_object().and_then(|n| n.iter().next())
-            .and_then(|(name, v)| Some((name.clone(), v["IPAddress"].as_str().filter(|ip| !ip.is_empty())?.to_string())))
-            .ok_or("The emulator's own container has no network".into())
-    }
-
     async fn start(&self, s: &Session, config: &Value, p: &Protocol) -> Result<Running> {
         let broken = |e: String| AwsError::new(500, "InternalServerException", e);
         let image = image_of(config);
-        self.docker.ensure_image(&image).await.map_err(agent_error)?;
+        self.containers.docker.ensure_image(&image).await.map_err(agent_error)?;
         let mut env = std::collections::BTreeMap::from([
             ("AWS_REGION".to_string(), "us-east-1".to_string()),
             ("AWS_DEFAULT_REGION".into(), "us-east-1".into()),
@@ -483,41 +467,29 @@ impl AgentCore {
             ("DOCKER_CONTAINER".into(), "1".into()),
         ]);
         let exposed = format!("{}/tcp", p.port);
-        let mut host = json!({"NanoCpus": 2_000_000_000u64, "Init": true});
-        let network = if self.in_container { Some(self.own_network().await.map_err(broken)?) } else { None };
-        let endpoint = match &network {
-            // An IP address, because SDKs put bucket names in front of host names.
-            Some((name, ip)) => {
-                host["NetworkMode"] = json!(name);
-                format!("http://{ip}:{}", self.port)
-            }
-            None => {
-                host["PortBindings"] = json!({&exposed: [{"HostIp": "127.0.0.1", "HostPort": ""}]});
-                if cfg!(target_os = "linux") {
-                    host["ExtraHosts"] = json!(["host.docker.internal:host-gateway"]);
-                }
-                format!("http://host.docker.internal:{}", self.port)
-            }
-        };
-        env.insert("AWS_ENDPOINT_URL".into(), endpoint);
-        for (k, v) in config["environmentVariables"].as_object().into_iter().flatten() {
-            env.insert(k.clone(), v.as_str().unwrap_or("").into());
+        let link = self.containers.link().await.map_err(broken)?;
+        let (network, mut host) = (link.network.clone(), link.settings.clone());
+        if network.is_none() {
+            host["PortBindings"] = json!({&exposed: [{"HostIp": "127.0.0.1", "HostPort": ""}]});
         }
-        let (label, value) = self.label.split_once('=').unwrap();
-        let container = self.docker.create(json!({
+        env.insert("AWS_ENDPOINT_URL".into(), format!("http://{}:{}", link.host, self.containers.port));
+        for (k, v) in config["environmentVariables"].as_object().into_iter().flatten() {
+            env.insert(k.clone(), link.local(v.as_str().unwrap_or("")));
+        }
+        let container = self.containers.docker.create(json!({
             "Image": image, "Env": env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
-            "Labels": {label: value, "homecloud.agent": s.name}, "ExposedPorts": {&exposed: {}}, "HostConfig": host
+            "Labels": self.containers.labels("agent", &s.name), "ExposedPorts": {&exposed: {}}, "HostConfig": host
         })).await.map_err(agent_error)?;
 
         let ready = async {
-            self.docker.start(&container).await?;
+            self.containers.docker.start(&container).await?;
             // Docker can take a moment to report the address of a container it just started.
             let mut tries = 0;
             let base = loop {
-                let info = self.docker.inspect(&container).await?;
+                let info = self.containers.docker.inspect(&container).await?;
                 let nets = &info["NetworkSettings"];
                 let found = match &network {
-                    Some((name, _)) => nets["Networks"][name.as_str()]["IPAddress"].as_str().filter(|ip| !ip.is_empty()).map(|ip| format!("http://{ip}:{}", p.port)),
+                    Some(name) => nets["Networks"][name.as_str()]["IPAddress"].as_str().filter(|ip| !ip.is_empty()).map(|ip| format!("http://{ip}:{}", p.port)),
                     None => nets["Ports"][exposed.as_str()][0]["HostPort"].as_str().map(|port| format!("http://127.0.0.1:{port}")),
                 };
                 if let Some(base) = found {
@@ -539,7 +511,7 @@ impl AgentCore {
                 if ping.is_ok_and(|r| r.status().is_success() || p.port != 8080) {
                     return Ok(base);
                 }
-                if self.docker.inspect(&container).await?["State"]["Running"] != true {
+                if self.containers.docker.inspect(&container).await?["State"]["Running"] != true {
                     return Err("The agent stopped before it was ready".to_string());
                 }
                 if begun.elapsed() > START_LIMIT {
@@ -552,8 +524,8 @@ impl AgentCore {
         match result {
             Ok(base) => Ok(Running { container, base }),
             Err(e) => {
-                let logs = self.docker.logs(&container, 20).await.unwrap_or_default();
-                let _ = self.docker.remove(&container).await;
+                let logs = self.containers.docker.logs(&container, 20).await.unwrap_or_default();
+                let _ = self.containers.docker.remove(&container).await;
                 Err(agent_error(if logs.trim().is_empty() { e } else { format!("{e}. Its last output was:\n{}", logs.trim()) }))
             }
         }
@@ -574,7 +546,7 @@ impl AgentCore {
         let found = self.sessions().values().find(|s| s.runtime == runtime && s.id == id).cloned();
         let s = found.ok_or("That session has ended")?;
         let container = s.running.lock().await.as_ref().map(|r| r.container.clone()).ok_or("The agent is still starting")?;
-        self.docker.logs(&container, 500).await
+        self.containers.docker.logs(&container, 500).await
     }
 }
 

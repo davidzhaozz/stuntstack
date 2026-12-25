@@ -20,6 +20,6 @@ COPY --from=build /app/target/release/homecloud /usr/local/bin/homecloud
 # Runs as root because controlling Docker, which it needs to start agents, is
 # equivalent to root anyway.
 VOLUME /data
-EXPOSE 4566
+EXPOSE 4566 2000 2000/udp
 # Compose publishes this port on 127.0.0.1 only.
 ENTRYPOINT ["homecloud", "--host", "0.0.0.0", "--data-dir", "/data"]

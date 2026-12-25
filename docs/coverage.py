@@ -7,22 +7,22 @@ import botocore, botocore.session
 
 # Services we will build. id: (stage, how it works here, what will differ from AWS)
 CLOSE = {
-    "s3": ("Built", "Our own code, files on disk", "Policies, CORS and lifecycle are saved but not enforced; no ACLs, Object Lock or events yet"),
+    "s3": ("Built", "Our own code, files on disk", "Policies, CORS and lifecycle are saved but not enforced; no ACLs or Object Lock yet"),
     "sts": ("Built", "Our own code", "Roles must exist here to be assumed; trust policies and expiry are not enforced"),
     "sqs": ("Built", "Our own code", "Standard, FIFO, dead-letter queues, delays"),
     "sns": ("Built", "Our own code", "Delivers to SQS, Lambda and HTTP; SMS and email are captured, not sent"),
     "dynamodb": ("Built", "Our own code", "Indexes, transactions, TTL and expressions; capacity limits are not simulated"),
     "dynamodbstreams": ("Built", "Our own code", ""),
     "events": ("Built", "Our own code", "Buses, rules, patterns, schedules, archive and replay; events from real AWS services appear only for services built here"),
-    "secretsmanager": ("Built", "Our own code", "Rotation works once Lambda is built"),
+    "secretsmanager": ("Built", "Our own code", "Rotation runs your own function"),
     "ssm": ("Built", "Our own code", "Parameter Store only; managing servers is not covered"),
     "kms": ("Built", "Our own code, real encryption", "Keys are kept in software, not in secure hardware"),
-    "lambda": (3, "AWS's public Lambda images in Docker", "Layers, function URLs, queue and stream triggers; cold starts and scaling differ"),
-    "logs": (3, "Our own code", "Insights queries cover common commands only"),
-    "apigatewayv2": (3, "Our own code", "HTTP and WebSocket APIs"),
-    "apigatewaymanagementapi": (3, "Our own code", ""),
-    "apigateway": (3, "Our own code", "REST APIs; mapping templates cover common uses"),
-    "xray": (3, "Our own code", "Accepts X-Ray SDK and OpenTelemetry traces; timeline and service map"),
+    "lambda": ("Built", "AWS's public Lambda images in Docker", "Layers, function URLs, SQS and DynamoDB triggers; cold starts and scaling differ"),
+    "logs": ("Built", "Our own code", "No Insights queries, subscription filters or metric filters yet"),
+    "apigatewayv2": ("Built", "Our own code", "HTTP and WebSocket APIs"),
+    "apigatewaymanagementapi": ("Built", "Our own code", ""),
+    "apigateway": ("Built", "Our own code", "REST APIs; mapping templates cover common uses; throttling and caching are not applied"),
+    "xray": ("Built", "Our own code", "Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph"),
     "ecs": (4, "Docker containers", "Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks; no real autoscaling or VPC isolation"),
     "ecr": (4, "A local image registry", "No vulnerability scanning"),
     "stepfunctions": (5, "Our own workflow engine", "Standard and Express, JSONPath and JSONata"),
@@ -45,7 +45,7 @@ PARTIAL = {
     "bedrock-agentcore": ("Started", "Runtime works: your agent container, one per session. Stage 6: Memory, Identity, Code Interpreter, Browser", "Containers isolate less than AWS's microVMs; long-term memory results differ; payments, evaluations and A/B tests are not covered"),
     "bedrock-agentcore-control": ("Started", "Runtime and endpoints work. Stage 6: Memory, Gateway, Identity, tools", "Policy, registry and payment features are not covered"),
     "iam": ("Built", "Users, roles and policies are stored", "Permissions are not enforced at first; an optional check for common policies could follow"),
-    "cloudwatch": (3, "Metrics and alarms", "No anomaly detection; dashboards are stored only"),
+    "cloudwatch": (7, "Metrics and alarms", "No anomaly detection; dashboards are stored only"),
     "elbv2": (4, "Local proxy for HTTP routing", "Network load balancers are simplified"),
     "application-autoscaling": (4, "Settings are stored", "Nothing scales by itself"),
     "cognito-idp": (7, "Sign-up, sign-in and real tokens", "Hosted login page, social login and advanced security are limited"),
@@ -118,12 +118,11 @@ CANNOT = {
         "ds ds-data pca-connector-ad pca-connector-scep",
 }
 STAGES = [
-    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Bedrock through Ollama, and the AgentCore Runtime"),
-    (3, "Lambda, API Gateway, logs and X-Ray"),
+    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and the AgentCore Runtime"),
     (4, "ECS and Fargate with sidecars"),
     (5, "Step Functions, EventBridge Scheduler and Pipes"),
     (6, "The rest of AgentCore: Memory, Gateway, Identity, Code Interpreter, Browser"),
-    (7, "Databases, caches, sign-in and email"),
+    (7, "Databases, caches, sign-in, email, and CloudWatch metrics"),
     (8, "Only when a project needs it"),
 ]
 
@@ -166,7 +165,7 @@ This sorts all {total} services in the AWS SDK (botocore {botocore.__version__},
 | Cannot copy | {len(cannot)} | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | {len(unsorted)} | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and the AgentCore Runtime work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 

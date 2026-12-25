@@ -205,7 +205,7 @@ def test_events_errors(events, sqs):
     with pytest.raises(ClientError, match="has targets"):
         events.delete_rule(Name=n)
     with pytest.raises(ClientError, match="not implemented"):
-        events.put_targets(Rule=n, Targets=[{"Id": "9", "Arn": "arn:aws:lambda:us-east-1:000000000000:function:f"}])
+        events.put_targets(Rule=n, Targets=[{"Id": "9", "Arn": "arn:aws:firehose:us-east-1:000000000000:deliverystream/f"}])
     assert events.remove_targets(Rule=n, Ids=["1"])["FailedEntryCount"] == 0
     events.delete_rule(Name=n)
     e = {"id": "1", "detail-type": "t", "source": "s", "account": "1", "time": "2026-01-01T00:00:00Z", "region": "r"}

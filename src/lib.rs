@@ -1,19 +1,26 @@
 //! A local emulator compatible with AWS APIs.
 mod agentcore;
+mod api;
 mod awsjson;
 mod bedrock;
 mod checksum;
 mod chunked;
 mod console;
+mod containers;
 mod docker;
 mod dynamo;
 mod error;
 mod events;
 mod eventstream;
+mod httpevent;
 mod iam;
+mod jsonpath;
 mod kms;
 mod kv;
+mod lambda;
+mod logs;
 mod model;
+mod own;
 mod pattern;
 mod query;
 mod recent;
@@ -25,8 +32,10 @@ mod sns;
 mod sqs;
 mod ssm;
 mod sts;
+mod targets;
 mod util;
 mod xml;
+mod xray;
 
 use axum::{
     Router,
@@ -58,6 +67,10 @@ struct App {
     secrets: Arc<secrets::Secrets>,
     ssm: Arc<ssm::Ssm>,
     iam: Arc<iam::Iam>,
+    logs: Arc<logs::Logs>,
+    lambda: Arc<lambda::Lambda>,
+    xray: Arc<xray::Xray>,
+    api: Arc<api::Api>,
 }
 
 /// What the request's SigV4 credential scope says about it.
@@ -93,6 +106,11 @@ impl Scope {
         Scope::parse(&query.iter().find(|(k, _)| k == "X-Amz-Credential")?.1)
     }
 
+    fn with_account(mut self, account: &str) -> Scope {
+        self.account = account.into();
+        self
+    }
+
     pub fn account(&self) -> &str {
         &self.account
     }
@@ -126,6 +144,25 @@ fn host_allowed(host: &str, extra: &[String]) -> bool {
         || name.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+/// An address that belongs to a function: `<id>.lambda-url.<region>.localhost`, or `/_url/<id>/...` where such names do not resolve.
+struct Site {
+    kind: &'static str,
+    id: String,
+    path: String,
+    domain: String,
+}
+
+fn site(host: &str, path: &str) -> Option<Site> {
+    let mut labels = host.split('.');
+    let (id, service) = (labels.next()?, labels.next().unwrap_or(""));
+    if host.split(':').next().is_some_and(|h| h.ends_with(".localhost")) && let Some(kind) = ["lambda-url", "execute-api"].into_iter().find(|k| *k == service) {
+        return Some(Site { kind, id: id.into(), path: path.into(), domain: host.into() });
+    }
+    let (kind, rest) = path.strip_prefix("/_url/").map(|r| ("lambda-url", r)).or(path.strip_prefix("/_api/").map(|r| ("execute-api", r)))?;
+    let (id, rest) = rest.split_once('/').unwrap_or((rest, ""));
+    Some(Site { kind, id: id.into(), path: format!("/{rest}"), domain: host.into() })
+}
+
 async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Body> {
     let started = std::time::Instant::now();
     let request_id = uuid::Uuid::new_v4().simple().to_string().to_uppercase();
@@ -138,7 +175,13 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
     let host = req.headers().get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
     let blocked = !host_allowed(host, &app.config.allow_origins)
         || origin.as_deref().is_some_and(|o| !origin_allowed(o, &app.config.allow_origins));
-    let (service, mut res) = if blocked {
+    let site = site(host, &path).filter(|_| !blocked);
+    // Functions and APIs answer for themselves, including the CORS headers browsers ask about.
+    let own = site.is_some();
+    let (service, mut res) = if let Some(s) = site {
+        let r = if s.kind == "lambda-url" { app.lambda.serve_url(&s.id, &s.path, &s.domain, req).await } else { app.api.serve(&s.id, &s.path, &s.domain, req).await };
+        (s.kind, r)
+    } else if blocked {
         let e = AwsError::new(403, "AccessForbidden", "This browser origin or host name is not allowed; see --allow-origin");
         ("cors", e.s3_response(&path, &request_id))
     } else if method == Method::OPTIONS {
@@ -149,7 +192,7 @@ async fn handle(State(app): State<Arc<App>>, req: Request<Body>) -> Response<Bod
 
     let h = res.headers_mut();
     h.insert("x-amz-request-id", HeaderValue::from_str(&request_id).unwrap());
-    if let (false, Some(o)) = (blocked, origin.and_then(|o| HeaderValue::from_str(&o).ok())) {
+    if let (false, Some(o)) = (blocked || own, origin.and_then(|o| HeaderValue::from_str(&o).ok())) {
         h.insert("access-control-allow-origin", o);
         h.insert("vary", HeaderValue::from_static("Origin"));
         h.insert("access-control-allow-methods", HeaderValue::from_static("GET, PUT, POST, DELETE, HEAD"));
@@ -171,7 +214,7 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         let body = serde_json::json!({
             "status": "running",
             "version": env!("CARGO_PKG_VERSION"),
-            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam"],
+            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway"],
         });
         let res = Response::builder().header("content-type", "application/json");
         return ("health", res.body(Body::from(body.to_string())).unwrap());
@@ -182,6 +225,9 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
     }
     if path == "/_console" || path.starts_with("/_console/") {
         return ("console", console::handle(app, req).await);
+    }
+    if let Some(name) = path.strip_prefix("/_lambda-code/") {
+        return ("lambda", app.lambda.download(name));
     }
     let Some(query) = util::parse_form(req.uri().query().unwrap_or("")) else {
         let e = AwsError::new(400, "InvalidURI", "Couldn't parse the specified URI.");
@@ -201,6 +247,10 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
     if scope.is_none() && path == "/" && req.method() == Method::POST && req.headers().get("content-type").is_some_and(|t| t.as_bytes().starts_with(b"application/x-www-form-urlencoded")) {
         return ("sts", sts::handle(&app.iam, &app.kv, req, &Scope::new("", "us-east-1", "sts"), request_id).await);
     }
+    // The X-Ray daemon passes these on for SDKs, without a signature.
+    if scope.is_none() && matches!(path.as_str(), "/GetSamplingRules" | "/SamplingTargets") {
+        return ("xray", app.xray.handle(req).await);
+    }
     let is_json = req.headers().contains_key("x-amz-target");
     match scope.as_ref().map(|s| s.service.as_str()) {
         // Unsigned requests are public S3 reads, unless they name a JSON operation.
@@ -208,6 +258,12 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         None if !is_json => ("s3", s3::handle(&app.s3, req, query, scope, request_id).await),
         Some("sts") => ("sts", sts::handle(&app.iam, &app.kv, req, scope.as_ref().unwrap(), request_id).await),
         Some("iam") => ("iam", app.iam.handle(req, scope.as_ref().unwrap(), request_id).await),
+        Some("lambda") => ("lambda", app.lambda.handle(req, query, scope.as_ref().unwrap()).await),
+        Some("apigateway") => ("apigateway", app.api.handle(req, query, scope.as_ref().unwrap()).await),
+        // Sending to a WebSocket client; the connection's ID says which API it belongs to.
+        Some("execute-api") if path.contains("/@connections/") => ("execute-api", app.api.manage_socket(&path, req).await),
+        Some("xray") => ("xray", app.xray.handle(req).await),
+        Some("logs") => ("logs", app.logs.handle(req, scope.as_ref().unwrap()).await),
         Some("kms") => ("kms", app.kms.handle(req, scope.as_ref().unwrap()).await),
         Some("secretsmanager") => ("secrets", app.secrets.handle(req, scope.as_ref().unwrap()).await),
         Some("ssm") => ("ssm", app.ssm.handle(req, scope.as_ref().unwrap()).await),
@@ -231,33 +287,60 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let kv = Arc::new(kv::Kv::open(&config.data_dir).map_err(|e| std::io::Error::other(e.message))?);
     let sqs = sqs::Sqs::open(&config.data_dir, kv.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let dynamo = dynamo::Dynamo::open(&config.data_dir, kv.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let targets = targets::Targets::new(sqs.clone());
     let kms = kms::Kms::new(kv.clone());
-    let secrets = secrets::Secrets::new(kv.clone(), kms.clone());
+    let secrets = secrets::Secrets::new(kv.clone(), kms.clone(), targets.clone());
     let ssm = ssm::Ssm::new(kv.clone(), kms.clone(), secrets.clone());
     let iam = iam::Iam::new(kv.clone());
+    let logs = logs::Logs::open(&config.data_dir, kv.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    tokio::spawn(logs.clone().watch());
     if let Some(path) = &config.seed {
         seed::apply(&s3, &sqs, &dynamo, (&secrets, &ssm, &iam), path).await.map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
     }
+    let xray = xray::Xray::open(&config.data_dir, kv.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    tokio::spawn(xray.clone().watch());
     let model = Arc::new(model::Model::open(&config.data_dir)?);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    let agents = agentcore::AgentCore::new(kv.clone(), model.in_container, listener.local_addr()?.port()).map_err(|e| std::io::Error::other(e.message))?;
+    // SDKs expect the X-Ray daemon on port 2000. Copies on other ports leave that one alone.
+    let mut daemon = None;
+    for port in [if addr.port() == 4566 { 2000 } else { 0 }, 0] {
+        if let Ok(u) = tokio::net::UdpSocket::bind((addr.ip(), port)).await {
+            daemon = tokio::net::TcpListener::bind((addr.ip(), u.local_addr()?.port())).await.ok();
+            tokio::spawn(xray.clone().listen(u));
+            if daemon.is_some() {
+                break;
+            }
+        }
+    }
+    let xray_port = daemon.as_ref().and_then(|d| d.local_addr().ok()).map_or(2000, |a| a.port());
+    let containers = containers::Containers::new(&kv, model.in_container, listener.local_addr()?.port(), xray_port).map_err(|e| std::io::Error::other(e.message))?;
+    let agents = agentcore::AgentCore::new(kv.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
     // Another computer or container may need a different name for this address.
     let base = std::env::var("HOMECLOUD_URL").ok().filter(|u| !u.is_empty()).unwrap_or(format!("http://localhost:{}", listener.local_addr()?.port()));
-    let sns = sns::Sns::new(kv.clone(), sqs.clone(), model.in_container, base);
-    let events = events::Events::open(&config.data_dir, kv.clone(), sqs.clone(), sns.clone()).map_err(|e| std::io::Error::other(e.message))?;
-    tokio::spawn(events.clone().watch());
+    let sns = sns::Sns::new(kv.clone(), targets.clone(), model.in_container, base.clone());
+    let events = events::Events::open(&config.data_dir, kv.clone(), targets.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let lambda = lambda::Lambda::new(&config.data_dir, kv.clone(), s3.clone(), logs.clone(), dynamo.clone(), targets.clone(), containers.clone(), xray.clone(), base.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    let own = own::Own::new(&containers);
+    let api = api::Api::new(kv.clone(), lambda.clone(), xray.clone(), own.clone(), &containers, &base);
+    let _ = (targets.sns.set(sns.clone()), targets.events.set(events.clone()), targets.lambda.set(lambda.clone()), s3.targets.set(targets.clone()));
     tokio::spawn(dynamo.clone().watch());
     // Clear away agents left by a crash before any new ones can start.
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), agents.remove_all()).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), containers.remove_all()).await;
     tokio::spawn(agents.clone().watch());
+    tokio::spawn(events.clone().watch());
+    tokio::spawn(lambda.clone().watch());
+    tokio::spawn(secrets.clone().watch());
     println!("Listening on http://{} with data in {}", listener.local_addr()?, config.data_dir.display());
-    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam }));
+    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api }));
+    if let Some(d) = daemon {
+        tokio::spawn(axum::serve(d, app.clone()).into_future());
+    }
     // Long replies must not keep the emulator from stopping.
     tokio::select! {
         r = axum::serve(listener, app) => r?,
         _ = shutdown() => {}
     }
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), agents.remove_all()).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), containers.remove_all()).await;
     Ok(())
 }
 

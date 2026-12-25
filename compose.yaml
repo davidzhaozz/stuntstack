@@ -6,11 +6,17 @@ services:
     restart: unless-stopped
     init: true
     # Credentials are not checked, so this must stay on 127.0.0.1.
-    ports: ["127.0.0.1:${HOMECLOUD_PORT:-4566}:4566"]
+    ports:
+      - "127.0.0.1:${HOMECLOUD_PORT:-4566}:4566"
+      # X-Ray SDKs send traces here.
+      - "127.0.0.1:${HOMECLOUD_XRAY_PORT:-2000}:2000/udp"
+      - "127.0.0.1:${HOMECLOUD_XRAY_PORT:-2000}:2000"
     command: ["--seed", "/seed/${HOMECLOUD_SEED:-seed.json}"]
     environment:
       # The address used in links, such as the ones that confirm SNS subscriptions.
       HOMECLOUD_URL: ${HOMECLOUD_URL:-http://localhost:${HOMECLOUD_PORT:-4566}}
+      # Lets settings with this address, such as queue URLs, also work inside functions and agents.
+      HOMECLOUD_PUBLIC_PORT: ${HOMECLOUD_PORT:-4566}
       HOMECLOUD_KAFKA_PORT:
       HOMECLOUD_OPENSEARCH_PORT:
       HOMECLOUD_POSTGRES_PORT:
