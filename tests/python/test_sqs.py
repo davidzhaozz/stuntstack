@@ -193,3 +193,10 @@ def test_restart_keeps_messages(launch, tmp_path):
     process.kill(), process.wait()
     # The queue URL holds the old port, as a saved setting might.
     assert bodies(client("sqs", launch(tmp_path)[1]), q) == ["kept"]
+
+
+def test_changes_at_the_same_time_are_all_kept(sqs):
+    q = make(sqs)
+    threads = [threading.Thread(target=lambda n=n: sqs.tag_queue(QueueUrl=q, Tags={f"t{n}": "x"})) for n in range(30)]
+    [t.start() for t in threads], [t.join() for t in threads]
+    assert len(sqs.list_queue_tags(QueueUrl=q)["Tags"]) == 30

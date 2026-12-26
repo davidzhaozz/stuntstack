@@ -540,9 +540,11 @@ impl Store {
 
     /// Ends an upload. With an object, that object is published in the same transaction.
     pub fn finish_upload(&self, bucket: &str, id: &str, publish: Option<(Object, PendingBlob, WriteCond)>) -> Result<Option<Object>> {
-        let part_blobs: Vec<String> = self.parts(id)?.into_iter().map(|p| p.blob).collect();
         let mut db = self.db();
         let tx = db.transaction()?;
+        // Listed in the same transaction, so a part that arrives now is not left behind.
+        let part_blobs: Vec<String> =
+            tx.prepare("SELECT blob FROM parts WHERE upload=?")?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         if tx.execute("DELETE FROM uploads WHERE id=?", [id])? == 0 {
             return Err(no_such_upload());
         }

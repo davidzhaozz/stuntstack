@@ -379,7 +379,7 @@ def test_refusals(make, fn, aws):
     fails("ResourceNotFoundException", "Function not found", lam.invoke, FunctionName="nope")
     fails("InvalidRequestContentException", "parse", lam.invoke, FunctionName=fn, Payload=b"{no")
     fails("NotImplemented", "SnapStart", lam.create_function, FunctionName="x", SnapStart={"ApplyOn": "PublishedVersions"}, **base)
-    fails("ResourceNotFoundException", "", lam.get_policy, FunctionName=fn)
+    fails("ResourceNotFoundException", "you requested does not exist", lam.get_policy, FunctionName=fn)
     lam.add_permission(FunctionName=fn, StatementId="s", Action="lambda:InvokeFunction", Principal="s3.amazonaws.com", SourceArn="arn:aws:s3:::b")
     assert json.loads(lam.get_policy(FunctionName=fn)["Policy"])["Statement"][0]["Principal"] == {"Service": "s3.amazonaws.com"}
     lam.tag_resource(Resource=f"arn:aws:lambda:us-east-1:000000000000:function:{fn}", Tags={"a": "1", "b": "2", "c": "3"})
@@ -394,13 +394,13 @@ def test_delete_removes_containers(make, call, aws):
     assert len(running()) == 1
     aws("lambda").delete_function(FunctionName=f)
     until(lambda: not running())
-    fails("ResourceNotFoundException", "", aws("lambda").get_function, FunctionName=f)
+    fails("ResourceNotFoundException", "Function not found", aws("lambda").get_function, FunctionName=f)
 
 
 def test_log_groups(aws):
     logs = aws("logs")
     logs.create_log_group(logGroupName="/my/app", tags={"a": "b"})
-    fails("ResourceAlreadyExistsException", "", logs.create_log_group, logGroupName="/my/app")
+    fails("ResourceAlreadyExistsException", "already exists", logs.create_log_group, logGroupName="/my/app")
     logs.create_log_stream(logGroupName="/my/app", logStreamName="s1")
     now = int(time.time() * 1000)
     logs.put_log_events(logGroupName="/my/app", logStreamName="s1", logEvents=[{"timestamp": now + i, "message": json.dumps({"n": i, "level": "ERROR" if i % 2 else "INFO"})} for i in range(10)])
@@ -423,7 +423,7 @@ def test_log_groups(aws):
     g = logs.describe_log_groups(logGroupNamePrefix="/my")["logGroups"][0]
     assert g["retentionInDays"] == 7 and g["storedBytes"] > 0 and logs.list_tags_for_resource(resourceArn=g["logGroupArn"])["tags"] == {"a": "b"}
     logs.delete_log_group(logGroupName="/my/app")
-    fails("ResourceNotFoundException", "", logs.describe_log_streams, logGroupName="/my/app")
+    fails("ResourceNotFoundException", "log group does not exist", logs.describe_log_streams, logGroupName="/my/app")
 
 
 def test_s3_events(make, aws):

@@ -193,7 +193,7 @@ def test_http_management(aws, echo, fetch):
     v2.untag_resource(ResourceArn=arn, TagKeys=["a"])
     assert v2.get_tags(ResourceArn=arn)["Tags"] == {"c": "d"}
     v2.delete_api(ApiId=id)
-    fails("NotFoundException", "", v2.get_api, ApiId=id)
+    fails("NotFoundException", "Invalid API identifier", v2.get_api, ApiId=id)
 
 
 # ---- REST APIs ----
@@ -312,7 +312,7 @@ def test_rest_management(aws, echo):
     d = r.deploy()
     assert {x["path"] for x in g.get_resources(restApiId=r.id)["items"]} == {"/", "/a", "/a/b"}
     assert g.get_method(restApiId=r.id, resourceId=r.at("/a/b"), httpMethod="GET")["methodIntegration"]["type"] == "AWS_PROXY"
-    fails("ConflictException", "", g.create_resource, restApiId=r.id, parentId=r.at("/a"), pathPart="b")
+    fails("ConflictException", "already has this name: b", g.create_resource, restApiId=r.id, parentId=r.at("/a"), pathPart="b")
     s = g.update_stage(restApiId=r.id, stageName="dev", patchOperations=[{"op": "replace", "path": "/variables/x", "value": "1"}, {"op": "replace", "path": "/tracingEnabled", "value": "true"}, {"op": "replace", "path": "/*/*/throttling/rateLimit", "value": "5"}])
     assert s["variables"] == {"x": "1"} and s["tracingEnabled"] is True and s["methodSettings"]["*/*"]["throttlingRateLimit"] == 5
     assert g.update_rest_api(restApiId=r.id, patchOperations=[{"op": "add", "path": "/binaryMediaTypes/image~1png"}, {"op": "replace", "path": "/name", "value": "n2"}])["binaryMediaTypes"] == ["image/png"]

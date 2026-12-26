@@ -87,7 +87,7 @@ def test_put_and_delete_with_conditions(table):
     r = fails("ConditionalCheckFailedException", "The conditional request failed", table.put_item, Item={**key, "v": 2}, ConditionExpression=Attr("pk").not_exists(), ReturnValuesOnConditionCheckFailure="ALL_OLD")
     assert r["Item"]["v"] == {"N": "1"}
     assert table.put_item(Item={**key, "v": 3}, ReturnValues="ALL_OLD")["Attributes"]["v"] == 1
-    fails("ConditionalCheckFailedException", "", table.delete_item, Key=key, ConditionExpression=Attr("v").lt(3))
+    fails("ConditionalCheckFailedException", "conditional request failed", table.delete_item, Key=key, ConditionExpression=Attr("v").lt(3))
     # A missing attribute is different from any value.
     assert table.delete_item(Key=key, ConditionExpression=Attr("v").gte(3) & Attr("nope").ne("x"), ReturnValues="ALL_OLD")["Attributes"]["v"] == 3
     assert "Attributes" not in table.delete_item(Key=key, ReturnValues="ALL_OLD")
@@ -228,7 +228,7 @@ def test_tables(db, raw):
     raw.get_waiter("table_exists").wait(TableName=t.name)
     d = raw.describe_table(TableName=t.name)["Table"]
     assert (d["TableStatus"], d["BillingModeSummary"]["BillingMode"], d["ItemCount"]) == ("ACTIVE", "PAY_PER_REQUEST", 0)
-    fails("ResourceInUseException", "", raw.create_table, TableName=t.name, KeySchema=d["KeySchema"], AttributeDefinitions=d["AttributeDefinitions"], BillingMode="PAY_PER_REQUEST")
+    fails("ResourceInUseException", "Table already exists", raw.create_table, TableName=t.name, KeySchema=d["KeySchema"], AttributeDefinitions=d["AttributeDefinitions"], BillingMode="PAY_PER_REQUEST")
     assert t.name in [n for p in raw.get_paginator("list_tables").paginate(PaginationConfig={"PageSize": 2}) for n in p["TableNames"]]
     t.put_item(Item={"pk": "a", "sk": 1, "kind": "x"})
     raw.update_table(TableName=t.name, AttributeDefinitions=[*d["AttributeDefinitions"], {"AttributeName": "kind", "AttributeType": "S"}],

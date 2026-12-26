@@ -313,7 +313,7 @@ def test_load_balancer_rules(aws, url):
     assert [x["Priority"] for x in e.describe_rules(ListenerArn=li)["Rules"]] == ["5", "10", "20", "default"]
     fails("PriorityInUse", "10", e.create_rule, ListenerArn=li, Priority=10, Conditions=[{"Field": "path-pattern", "Values": ["/"]}], Actions=[{"Type": "forward", "TargetGroupArn": tg}])
     fails("ResourceInUse", "in use", e.delete_target_group, TargetGroupArn=fn)
-    fails("LoadBalancerNotFound", "", e.describe_load_balancers, Names=["none"])
+    fails("LoadBalancerNotFound", "load balancers not found", e.describe_load_balancers, Names=["none"])
     fails("NotImplemented", "Network", e.create_load_balancer, Name="n", Type="network", Subnets=["a"])
     e.add_tags(ResourceArns=[tg], Tags=[{"Key": "k", "Value": "v"}])
     assert e.describe_tags(ResourceArns=[tg])["TagDescriptions"][0]["Tags"] == [{"Key": "k", "Value": "v"}]

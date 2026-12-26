@@ -33,13 +33,13 @@ def test_kms_encrypts(aws):
     c = kms.encrypt(KeyId="alias/app", Plaintext=b"hello", EncryptionContext=ctx)
     assert c["KeyId"] == key["Arn"] and b"hello" not in c["CiphertextBlob"]
     assert kms.decrypt(CiphertextBlob=c["CiphertextBlob"], EncryptionContext={"a": "1", "b": "2"})["Plaintext"] == b"hello"
-    fails("InvalidCiphertextException", "", kms.decrypt, CiphertextBlob=c["CiphertextBlob"])
-    fails("InvalidCiphertextException", "", kms.decrypt, CiphertextBlob=b"junk")
+    fails("InvalidCiphertextException", ": $", kms.decrypt, CiphertextBlob=c["CiphertextBlob"])
+    fails("InvalidCiphertextException", ": $", kms.decrypt, CiphertextBlob=b"junk")
     # Data made before a rotation still opens.
     kms.rotate_key_on_demand(KeyId=key["KeyId"])
     assert kms.decrypt(CiphertextBlob=c["CiphertextBlob"], EncryptionContext=ctx)["Plaintext"] == b"hello"
     other = kms.create_key()["KeyMetadata"]["KeyId"]
-    fails("IncorrectKeyException", "", kms.decrypt, CiphertextBlob=c["CiphertextBlob"], EncryptionContext=ctx, KeyId=other)
+    fails("IncorrectKeyException", "does not identify a CMK", kms.decrypt, CiphertextBlob=c["CiphertextBlob"], EncryptionContext=ctx, KeyId=other)
     moved = kms.re_encrypt(CiphertextBlob=c["CiphertextBlob"], SourceEncryptionContext=ctx, DestinationKeyId=other)
     assert kms.decrypt(CiphertextBlob=moved["CiphertextBlob"])["Plaintext"] == b"hello"
     data = kms.generate_data_key(KeyId="alias/app", KeySpec="AES_256")
@@ -78,8 +78,8 @@ def test_kms_signatures_verify_outside(aws, spec, algorithm):
     d.update(b"message")
     digest = d.finalize()
     assert kms.verify(KeyId=key, Message=digest, MessageType="DIGEST", Signature=s, SigningAlgorithm=algorithm)["SignatureValid"]
-    fails("KMSInvalidSignatureException", "", kms.verify, KeyId=key, Message=b"other", Signature=s, SigningAlgorithm=algorithm)
-    fails("InvalidKeyUsageException", "", kms.encrypt, KeyId=key, Plaintext=b"x")
+    fails("KMSInvalidSignatureException", ": $", kms.verify, KeyId=key, Message=b"other", Signature=s, SigningAlgorithm=algorithm)
+    fails("InvalidKeyUsageException", "SIGN_VERIFY which is not valid", kms.encrypt, KeyId=key, Plaintext=b"x")
 
 
 def test_kms_rsa_encryption_and_macs(aws):
@@ -91,7 +91,7 @@ def test_kms_rsa_encryption_and_macs(aws):
     mac = kms.create_key(KeySpec="HMAC_256", KeyUsage="GENERATE_VERIFY_MAC")["KeyMetadata"]["KeyId"]
     m = kms.generate_mac(KeyId=mac, Message=b"m", MacAlgorithm="HMAC_SHA_256")["Mac"]
     assert kms.verify_mac(KeyId=mac, Message=b"m", Mac=m, MacAlgorithm="HMAC_SHA_256")["MacValid"]
-    fails("KMSInvalidMacException", "", kms.verify_mac, KeyId=mac, Message=b"x", Mac=m, MacAlgorithm="HMAC_SHA_256")
+    fails("KMSInvalidMacException", ": $", kms.verify_mac, KeyId=mac, Message=b"x", Mac=m, MacAlgorithm="HMAC_SHA_256")
 
 
 def test_secrets(aws):
@@ -140,9 +140,9 @@ def test_parameters(aws):
     assert len(r["Parameters"]) == 1 and r["InvalidParameters"] == ["/none"]
     assert [(h["Value"], h["Labels"]) for h in ssm.get_parameter_history(Name="/app/url")["Parameters"]] == [("a", ["old"]), ("b", [])]
     assert len(ssm.describe_parameters(ParameterFilters=[{"Key": "Type", "Values": ["SecureString"]}])["Parameters"]) == 1
-    fails("ParameterNotFound", "", ssm.get_parameter, Name="/none")
-    fails("ParameterVersionNotFound", "", ssm.get_parameter, Name="/app/url:9")
-    fails("ParameterPatternMismatchException", "", ssm.put_parameter, Name="n", Value="x", Type="String", AllowedPattern="^\\d+$")
+    fails("ParameterNotFound", "Parameter /none not found", ssm.get_parameter, Name="/none")
+    fails("ParameterVersionNotFound", "could not find version 9", ssm.get_parameter, Name="/app/url:9")
+    fails("ParameterPatternMismatchException", "against allowedPattern", ssm.put_parameter, Name="n", Value="x", Type="String", AllowedPattern="^\\d+$")
     aws("secretsmanager").create_secret(Name="linked", SecretString="s")
     assert get("/aws/reference/secretsmanager/linked", WithDecryption=True) == "s"
     for i in range(12):
@@ -159,7 +159,7 @@ def test_iam(aws):
     role = iam.create_role(RoleName="worker", AssumeRolePolicyDocument=json.dumps(TRUST), Tags=[{"Key": "a", "Value": "é"}])["Role"]
     assert role["AssumeRolePolicyDocument"] == TRUST and role["Arn"] == "arn:aws:iam::000000000000:role/worker"
     fails("EntityAlreadyExists", "already exists", iam.create_role, RoleName="Worker", AssumeRolePolicyDocument=json.dumps(TRUST))
-    fails("MalformedPolicyDocument", "", iam.create_role, RoleName="x", AssumeRolePolicyDocument="{")
+    fails("MalformedPolicyDocument", "invalid Json", iam.create_role, RoleName="x", AssumeRolePolicyDocument="{")
     p = iam.create_policy(PolicyName="read", PolicyDocument=json.dumps(READ))["Policy"]["Arn"]
     iam.attach_role_policy(RoleName="worker", PolicyArn=p)
     iam.attach_role_policy(RoleName="worker", PolicyArn="arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole")
@@ -199,7 +199,7 @@ def test_signing_in(aws, url):
     session(c["Credentials"]).client("sqs", endpoint_url=url).create_queue(QueueName="theirs")
     assert "QueueUrls" not in client("sqs", url).list_queues(QueueNamePrefix="theirs")
     fails("AccessDenied", "does not exist here", sts.assume_role, RoleArn="arn:aws:iam::000000000000:role/none", RoleSessionName="me")
-    fails("ValidationError", "", sts.assume_role, RoleArn=arn, RoleSessionName="me", DurationSeconds=7200)
+    fails("ValidationError", "exceeds the MaxSessionDuration", sts.assume_role, RoleArn=arn, RoleSessionName="me", DurationSeconds=7200)
     jwt = "e30." + base64.urlsafe_b64encode(b'{"sub": "pod", "aud": "sts", "iss": "local"}').decode().rstrip("=") + ".x"
     web = sts.assume_role_with_web_identity(RoleArn=arn, RoleSessionName="me", WebIdentityToken=jwt)
     assert web["SubjectFromWebIdentityToken"] == "pod" and who(web["Credentials"])["Account"] == "123456789012"

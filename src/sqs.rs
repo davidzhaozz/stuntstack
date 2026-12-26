@@ -36,6 +36,8 @@ const OTHER: &[&str] = &["Policy", "RedrivePolicy", "RedriveAllowPolicy", "KmsMa
 pub struct Sqs {
     kv: Arc<Kv>,
     db: Mutex<Connection>,
+    /// Held while a queue's settings are read, changed and saved, so that no change is lost.
+    settings: Mutex<()>,
     /// Wakes long polls when something may have become available.
     wake: tokio::sync::Notify,
 }
@@ -161,11 +163,15 @@ impl Sqs {
             CREATE INDEX IF NOT EXISTS by_queue ON messages(queue, seq);
             CREATE INDEX IF NOT EXISTS by_time ON messages(queue, visible_at);
             CREATE TABLE IF NOT EXISTS dedup(queue TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(queue, key));")?;
-        Ok(Arc::new(Sqs { kv, db: Mutex::new(db), wake: Default::default() }))
+        Ok(Arc::new(Sqs { kv, db: Mutex::new(db), settings: Mutex::default(), wake: Default::default() }))
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn settings(&self) -> MutexGuard<'_, ()> {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub async fn handle(&self, req: Request<Body>, scope: &Scope) -> Response<Body> {
@@ -228,6 +234,7 @@ impl Sqs {
                 Ok(r)
             }
             "DeleteQueue" => {
+                let _guard = self.settings();
                 let q = self.by_url(input, scope)?;
                 let arn = q["arn"].as_str().unwrap();
                 self.kv.delete(KIND, arn)?;
@@ -250,6 +257,7 @@ impl Sqs {
                 Ok(if some.is_empty() { json!({}) } else { json!({"Attributes": some}) })
             }
             "SetQueueAttributes" => {
+                let _guard = self.settings();
                 let mut q = self.by_url(input, scope)?;
                 let new = input["Attributes"].as_object().ok_or_else(|| AwsError::new(400, "MissingParameter", "The request must contain the parameter Attribute.Name."))?;
                 self.check_settings(new, is_fifo(&q), scope)?;
@@ -271,6 +279,7 @@ impl Sqs {
                 Ok(if q["tags"].as_object().is_none_or(Map::is_empty) { json!({}) } else { json!({"Tags": q["tags"]}) })
             }
             "TagQueue" | "UntagQueue" => {
+                let _guard = self.settings();
                 let mut q = self.by_url(input, scope)?;
                 let tags = q["tags"].as_object_mut().unwrap();
                 tags.extend(input["Tags"].as_object().cloned().unwrap_or_default());
@@ -383,6 +392,7 @@ impl Sqs {
     }
 
     pub fn create(&self, input: &Value, scope: &Scope) -> Result<Value> {
+        let _guard = self.settings();
         let name = need(input, "QueueName")?;
         let empty = Map::new();
         let given = input["Attributes"].as_object().unwrap_or(&empty);
