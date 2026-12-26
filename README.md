@@ -6,7 +6,7 @@ Stuntstack is a local emulator compatible with 21 AWS services, written in Rust.
 
 Think of it as a stunt double for your cloud stack: it takes the falls while you build.
 
-![The home page: every service, what you have in it, and the latest calls from your code](docs/home.png)
+![The home page: every service, what you have in it, and the latest calls from your code](https://davidzhao.net/stuntstack/home.png)
 
 - **Free, also at work.** MIT license: no paid plan, no sign-up, no license key, no limit on people or computers. Every feature is in this repository.
 - **Real behavior.** Lambda, Fargate and agents run as real containers, with sidecars, triggers, retries and logs.
@@ -116,8 +116,8 @@ You can also create what you need with a [starting data](#starting-data) file.
 
 | | |
 |---|---|
-| ![A workflow while it runs](docs/workflow.png) Step Functions: watch a workflow run | ![A function with its result and log](docs/lambda.png) Lambda: run a function, see its result and log |
-| ![A Fargate task with its sidecar](docs/fargate.png) Fargate: a task and its sidecar, as real containers | ![The timeline of one request](docs/trace.png) X-Ray: where the time of a request went |
+| ![A workflow while it runs](https://davidzhao.net/stuntstack/workflow.png) Step Functions: watch a workflow run | ![A function with its result and log](https://davidzhao.net/stuntstack/lambda.png) Lambda: run a function, see its result and log |
+| ![A Fargate task with its sidecar](https://davidzhao.net/stuntstack/fargate.png) Fargate: a task and its sidecar, as real containers | ![The timeline of one request](https://davidzhao.net/stuntstack/trace.png) X-Ray: where the time of a request went |
 
 Open <http://127.0.0.1:4566>. Every service has a page where you can look at things, create them and try them.
 
