@@ -325,6 +325,8 @@ tests/python/.venv/bin/pytest tests/python
 
 Tests start their own emulator with a fixed local address and never contact AWS.
 
+On Linux, containers cannot reach a program that listens on 127.0.0.1. So with `cargo run`, functions, tasks and agents do not work there, and their tests fail. [test.yml](.github/workflows/test.yml) shows how our build gets around that. The installed version runs in Docker and has no such problem.
+
 ## License and origin
 
 Stuntstack is under the [MIT license](LICENSE).

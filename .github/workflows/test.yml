@@ -49,6 +49,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { name: stuntstack, path: target/debug }
       - run: chmod +x target/debug/stuntstack
+      # The emulator listens on 127.0.0.1 only, which containers on Linux cannot reach by themselves.
+      - run: |
+          sudo sysctl -w net.ipv4.conf.docker0.route_localnet=1
+          for p in tcp udp; do sudo iptables -t nat -A PREROUTING -i docker0 -d 172.17.0.1 -p $p -j DNAT --to-destination 127.0.0.1; done
       - run: pip install -r tests/python/requirements.txt
       # The TypeScript examples in the skills use these.
       - run: npm --prefix tests/e2e ci
@@ -65,6 +69,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { name: stuntstack, path: target/debug }
       - run: chmod +x target/debug/stuntstack
+      # The emulator listens on 127.0.0.1 only, which containers on Linux cannot reach by themselves.
+      - run: |
+          sudo sysctl -w net.ipv4.conf.docker0.route_localnet=1
+          for p in tcp udp; do sudo iptables -t nat -A PREROUTING -i docker0 -d 172.17.0.1 -p $p -j DNAT --to-destination 127.0.0.1; done
       - run: npm --prefix tests/e2e ci
       # The runner has Google Chrome.
       - run: cd tests/e2e && node --test --test-concurrency=2
