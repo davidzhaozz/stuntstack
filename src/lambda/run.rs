@@ -181,6 +181,27 @@ fn failure(kind: &str, message: String) -> Bytes {
     json!({"errorType": kind, "errorMessage": message}).to_string().into()
 }
 
+/// Loaded before every Node.js function. It makes two things work that need AWS's own network:
+/// SDKs put the bucket in front of the host name, and answers to CloudFormation always go over HTTPS.
+const HELP: &str = r#"const dns = require('dns'), http = require('http'), https = require('https');
+const { hostname: name, port } = new URL('http://' + process.env.STUNTSTACK_HOST);
+const lookup = dns.lookup, find = dns.promises.lookup;
+const real = host => typeof host === 'string' && host.endsWith('.' + name) ? name : host;
+dns.lookup = (host, ...rest) => lookup(real(host), ...rest);
+dns.promises.lookup = (host, ...rest) => find(real(host), ...rest);
+const request = https.request;
+https.request = function (a, b, c) {
+  const from = typeof a === 'string' || a instanceof URL ? new URL(a) : null;
+  const o = from ? (b && typeof b === 'object' ? b : {}) : a || {};
+  const to = o.hostname || (o.host || '').split(':')[0] || (from && from.hostname);
+  const path = o.path || (from ? from.pathname + from.search : '/');
+  if (to !== name || !path.startsWith('/_cfn-response/')) return request.apply(this, arguments);
+  const { agent, protocol, host, ...rest } = o;
+  return http.request({ ...rest, hostname: name, port, path }, typeof b === 'function' ? b : c);
+};
+require('module').syncBuiltinESMExports();
+"#;
+
 impl Lambda {
     /// Runs a published version or the latest code, and returns what it answered.
     pub(super) async fn run(self: &Arc<Self>, f: &Value, version: &Value, arn: &str, payload: Bytes, o: Options) -> Result<Outcome> {
@@ -413,7 +434,10 @@ impl Lambda {
     pub(super) async fn image(&self, version: &Value) -> std::result::Result<String, String> {
         let c = &version["config"];
         let image = match version["code"]["image"].as_str() {
-            Some(i) => i.to_string(),
+            Some(i) => {
+                let arch = version["asked_arch"].as_str().map(|a| if a == "arm64" { "arm64" } else { "amd64" });
+                match self.containers.private_image(i, arch).await? { Some(i) => return Ok(i), None => i.to_string() }
+            }
             None => base_image(c["Runtime"].as_str().unwrap_or("")).ok_or("This runtime is not supported")?,
         };
         // Functions that never asked for a processor type run on this computer's own, which is much faster.
@@ -472,6 +496,12 @@ impl Lambda {
         for (k, v) in c["Environment"]["Variables"].as_object().into_iter().flatten() {
             env.insert(k.clone(), link.local(v.as_str().unwrap_or("")));
         }
+        let node = c["Runtime"].as_str().is_some_and(|r| r.starts_with("nodejs"));
+        if node {
+            let mine = env.get("NODE_OPTIONS").cloned().unwrap_or_default();
+            env.insert("NODE_OPTIONS".into(), format!("--require /opt/stuntstack.cjs {mine}").trim().into());
+            env.insert("STUNTSTACK_HOST".into(), format!("{}:{}", link.host, self.containers.port));
+        }
         let mut host = link.settings;
         host["Memory"] = json!(memory << 20);
         host["MemorySwap"] = json!(memory << 20);
@@ -505,6 +535,14 @@ impl Lambda {
                 let folder = self.folder.clone();
                 let tar = tokio::task::spawn_blocking(move || unpack(&folder, &parts)).await.map_err(|e| e.to_string())??;
                 docker.unpack(&container, "/", tar).await?;
+            }
+            if node {
+                let mut tar = tar::Builder::new(vec![]);
+                let mut h = tar::Header::new_gnu();
+                h.set_mode(0o644);
+                h.set_size(HELP.len() as u64);
+                tar.append_data(&mut h, "opt/stuntstack.cjs", HELP.as_bytes()).map_err(|e| e.to_string())?;
+                docker.unpack(&container, "/", tar.into_inner().map_err(|e| e.to_string())?).await?;
             }
             docker.start(&container).await
         };

@@ -111,7 +111,7 @@ docker compose up -d
 
 The file is read at each start and never changes something that exists. If Stuntstack uses another port than 4566, add `STUNTSTACK_PORT=<port>` to that `.env` too. After editing the seed file, run `docker compose restart stuntstack`. If it does not start, `docker compose logs stuntstack` says why.
 
-Everything else, such as functions, topics and workflows, needs a small script that uses the AWS SDK. CloudFormation is not built, so `cdk deploy`, `sam deploy` and the Serverless Framework cannot deploy here. See the `stuntstack-develop` skill.
+Everything else, such as functions, topics and workflows, needs a CloudFormation template, or a small script that uses the AWS SDK. If the project already uses CDK or SAM, deploy that instead: `cdk bootstrap && cdk deploy`, or `sam build && sam deploy --resolve-s3`. See the `stuntstack-develop` skill.
 
 ## 6. Leave a note for the next person, or AI
 

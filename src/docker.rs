@@ -105,6 +105,17 @@ impl Docker {
         }
         self.ensure_platform_or_pull(image, arch.unwrap()).await
     }
+    /// Whether Docker runs in a virtual machine that is not this computer. Its own "localhost" is not ours then.
+    pub async fn apart(&self) -> bool {
+        let ask = tokio::time::timeout(std::time::Duration::from_secs(2), self.call(Method::GET, "/info", None));
+        match ask.await { Ok(Ok(v)) => v["OperatingSystem"] == "Docker Desktop", _ => cfg!(target_os = "macos") }
+    }
+    /// Downloads an image again if it changed.
+    pub async fn refresh(&self, image: &str, arch: Option<&str>) -> Result<()> {
+        let (status, body) = self.send(Method::POST, &format!("/images/create?fromImage={}{}", crate::util::url_encode(image), arch.map_or(String::new(), |a| format!("&platform=linux/{a}"))), None).await?;
+        let error = body.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice::<Value>(l).ok()).find_map(|l| l["error"].as_str().or(l["message"].as_str()).map(String::from));
+        if status.is_success() && error.is_none() { Ok(()) } else { Err(format!("The image {image} could not be downloaded: {}", error.unwrap_or("unknown error".into()))) }
+    }
     async fn ensure_platform_or_pull(&self, image: &str, arch: &str) -> Result<()> {
         let has_tag = image.contains('@') || image.rsplit('/').next().is_some_and(|n| n.contains(':'));
         let full = if has_tag { image.to_string() } else { format!("{image}:latest") };

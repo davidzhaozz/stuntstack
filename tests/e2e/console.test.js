@@ -531,9 +531,57 @@ test('memory, gateway and identity of agents', async () => {
   } finally { web.closeAllConnections(); web.close() }
 })
 
+test('make a stack, and see why one failed', async () => {
+  const dialog = page.getByRole('dialog')
+  const make = async (name, template) => {
+    await button('Create stack').first().click()
+    await dialog.getByLabel('Name').fill(name)
+    if (template) await dialog.getByLabel('Template, in YAML or JSON').fill(template)
+    await dialog.getByRole('button', { name: 'Create stack' }).click()
+  }
+  await page.goto(`${base}/_console/cloudformation`)
+  await make('ui-stack')
+  const stack = page.getByLabel('ui-stack', { exact: true })
+  await stack.locator('p').getByText('create complete', { exact: true }).waitFor()
+  await stack.getByRole('cell', { name: 'AWS::SQS::Queue' }).waitFor()
+  await stack.getByRole('cell', { name: 'QueueUrl' }).waitFor()
+  await shot('stack')
+
+  await make('ui-bad', 'Resources: {A: {Type: "AWS::No::Such"}}')
+  await dialog.getByText('AWS::No::Such').last().waitFor()
+  await button('Cancel').click()
+  await make('ui-failed', 'Resources: {A: {Type: "AWS::SNS::Subscription", Properties: {TopicArn: "arn:aws:sns:us-east-1:000000000000:none", Protocol: sqs, Endpoint: "arn:aws:sqs:us-east-1:000000000000:none"}}}')
+  const failed = page.getByLabel('ui-failed', { exact: true })
+  await failed.locator('p').getByText('rollback complete', { exact: true }).waitFor()
+  await failed.getByRole('cell', { name: 'create failed' }).first().waitFor()
+  for (const name of ['ui-failed', 'ui-stack']) {
+    await page.goto(`${base}/_console/cloudformation/${name}`)
+    await button('Delete').click()
+    await dialog.getByRole('button', { name: 'Delete stack' }).click()
+    await page.getByLabel('Stacks').getByRole('link', { name }).waitFor({ state: 'detached' })
+  }
+})
+
+test('make a repository and see its image', async () => {
+  await page.goto(`${base}/_console/ecr`)
+  await button('Create repository').first().click()
+  await page.getByRole('dialog').getByLabel('Name').fill('ui/shop')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create repository' }).click()
+  await page.getByText('None yet. Push one').waitFor()
+  const manifest = JSON.stringify({ schemaVersion: 2, mediaType: 'application/vnd.oci.image.index.v1+json', manifests: [] })
+  const put = await fetch(`${base}/v2/ui/shop/manifests/one`, { method: 'PUT', headers: { authorization: `Basic ${btoa('AWS:test')}`, 'content-type': 'application/vnd.oci.image.index.v1+json' }, body: manifest })
+  assert.equal(put.status, 201, await put.text())
+  await page.reload()
+  await page.getByRole('cell', { name: 'one', exact: true }).waitFor()
+  await shot('ecr')
+  await button('Delete').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete repository' }).click()
+  await page.getByText('No repositories yet.').waitFor()
+})
+
 test('fits a phone, with no script errors', async () => {
   await page.setViewportSize({ width: 390, height: 800 })
-  for (const p of ['', 'connect', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'ecs/ui', 'elb/ui', 'states/orders', 'memory', 'gateways', 'identity']) {
+  for (const p of ['', 'connect', 's3/ui-bucket', 'models', 'addons', 'bedrock', 'agentcore', 'sqs', 'sns', 'events', 'dynamodb', 'secrets', 'parameters', 'kms', 'iam', 'lambda', 'apigateway', 'logs/%2Faws%2Flambda%2Fui-fn', 'xray', 'cloudformation', 'ecr', 'ecs/ui', 'elb/ui', 'states/orders', 'memory', 'gateways', 'identity']) {
     await page.goto(`${base}/_console/${p}`)
     await page.locator('h1').first().waitFor()
     // Look inside the first thing in a list, too.

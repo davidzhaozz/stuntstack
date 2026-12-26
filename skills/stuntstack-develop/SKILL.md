@@ -1,6 +1,6 @@
 ---
 name: stuntstack-develop
-description: Write, run and test AWS code against Stuntstack, the local AWS emulator. Use when building with S3, SQS, SNS, DynamoDB, EventBridge, Lambda, Step Functions, ECS or Fargate, API Gateway, load balancers, Bedrock or AgentCore in a project that uses Stuntstack or an AWS endpoint on port 4566.
+description: Write, run and test AWS code against Stuntstack, the local AWS emulator. Use when building with S3, SQS, SNS, DynamoDB, EventBridge, Lambda, Step Functions, ECS or Fargate, API Gateway, load balancers, CloudFormation, CDK, SAM, Bedrock or AgentCore in a project that uses Stuntstack or an AWS endpoint on port 4566.
 license: MIT
 ---
 
@@ -28,9 +28,9 @@ echo "$AWS_ENDPOINT_URL"                     # must be the local address
 
 ## What is here
 
-**Works:** S3, DynamoDB and its streams, SQS, SNS, EventBridge, Lambda, Step Functions, ECS and Fargate, application load balancers, API Gateway (HTTP, REST, WebSocket), CloudWatch Logs, X-Ray, Secrets Manager, Parameter Store, KMS, IAM, STS, Bedrock `Converse`, and AgentCore Runtime, Memory, Gateway and Identity.
+**Works:** S3, DynamoDB and its streams, SQS, SNS, EventBridge, Lambda, Step Functions, ECS and Fargate, application load balancers, API Gateway (HTTP, REST, WebSocket), CloudFormation (so CDK and SAM deploy), ECR, CloudWatch Logs, X-Ray, Secrets Manager, Parameter Store, KMS, IAM, STS, Bedrock `Converse`, and AgentCore Runtime, Memory, Gateway and Identity.
 
-**Not built, answers `NotImplemented`:** everything else. That includes CloudFormation (so CDK, SAM and Serverless Framework deployments), Cognito, SES, Kinesis, CloudWatch metrics and alarms, ECR, EventBridge Scheduler and Pipes, and the AWS calls that manage RDS, ElastiCache, MSK and OpenSearch. For those last four, the installer can run a real PostgreSQL, MySQL, Valkey, Kafka or OpenSearch to connect to directly.
+**Not built, answers `NotImplemented`:** everything else. That includes Cognito, SES, Kinesis, CloudWatch metrics and alarms, EventBridge Scheduler and Pipes, and the AWS calls that manage RDS, ElastiCache, MSK and OpenSearch. For those last four, the installer can run a real PostgreSQL, MySQL, Valkey, Kafka or OpenSearch to connect to directly.
 
 Current list: https://github.com/davidzhaozz/stuntstack/blob/main/COVERAGE.md
 
@@ -43,6 +43,7 @@ Each of these runs as it is. Read the one you need:
 - [references/lambda.md](references/lambda.md): functions, a queue that triggers one, HTTP APIs, logs
 - [references/containers.md](references/containers.md): Fargate tasks with sidecars, load balancers
 - [references/workflows.md](references/workflows.md): Step Functions, EventBridge rules
+- [references/deploy.md](references/deploy.md): CloudFormation templates, CDK, SAM
 - [references/agents.md](references/agents.md): Bedrock calls, AgentCore agents
 - [references/testing.md](references/testing.md): automated tests, and build pipelines
 

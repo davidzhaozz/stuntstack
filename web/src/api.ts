@@ -556,3 +556,32 @@ export const createOauthProvider = (name: string, discoveryUrl: string, clientId
   identity('CreateOauth2CredentialProvider', { name, credentialProviderVendor: 'CustomOauth2', oauth2ProviderConfigInput: { customOauth2ProviderConfig: { oauthDiscovery: { discoveryUrl }, clientId, clientSecret } } })
 export const deleteProvider = (p: Provider) => identity(p.credentialProviderVendor ? 'DeleteOauth2CredentialProvider' : 'DeleteApiKeyCredentialProvider', { name: p.name })
 export const saveReturnUrls = (name: string, allowedResourceOauth2ReturnUrls: string[]) => identity('UpdateWorkloadIdentity', { name, allowedResourceOauth2ReturnUrls })
+
+async function cfn(action: string, fields: Record<string, string | undefined> = {}): Promise<Document> {
+  const body = new URLSearchParams({ Action: action, Version: '2010-05-15' })
+  for (const [k, v] of Object.entries(fields)) if (v) body.set(k, v)
+  const authorization = 'AWS4-HMAC-SHA256 Credential=console/20260101/us-east-1/cloudformation/aws4_request, SignedHeaders=host, Signature=0'
+  const r = await fetch('/', { method: 'POST', headers: { authorization }, body })
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/xml')
+  if (!r.ok) throw new Error(doc.querySelector('Message')?.textContent ?? 'The request failed')
+  return doc
+}
+export type Stack = { StackId: string; StackName: string; StackStatus: string; StackStatusReason?: string; CreationTime: string; LastUpdatedTime?: string; Description?: string }
+export type StackDetail = { outputs: Record<string, string>[]; parameters: Record<string, string>[]; resources: Record<string, string>[]; events: Record<string, string>[]; template: string }
+export const listStacks = async () => records(await cfn('DescribeStacks'), 'Stacks') as Stack[]
+export async function stackDetail(StackName: string): Promise<StackDetail> {
+  const [stack, resources, events, template] = await Promise.all(['DescribeStacks', 'DescribeStackResources', 'DescribeStackEvents', 'GetTemplate'].map(a => cfn(a, { StackName })))
+  return { outputs: records(stack, 'Outputs'), parameters: records(stack, 'Parameters'), resources: records(resources, 'StackResources'), events: records(events, 'StackEvents'), template: template.querySelector('TemplateBody')?.textContent ?? '' }
+}
+/** Says yes to every capability, because nothing here can reach a real account. */
+const allowed = Object.fromEntries(['CAPABILITY_IAM', 'CAPABILITY_NAMED_IAM', 'CAPABILITY_AUTO_EXPAND'].map((c, i) => [`Capabilities.member.${i + 1}`, c]))
+export const createStack = (StackName: string, TemplateBody: string) => cfn('CreateStack', { StackName, TemplateBody, ...allowed })
+export const deleteStack = (StackName: string) => cfn('DeleteStack', { StackName })
+
+const ecr = async (operation: string, body: unknown = {}) => (await aws('ecr', 'POST', '/', body, { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': `AmazonEC2ContainerRegistry_V20150921.${operation}` })).json()
+export type Repository = { repositoryName: string; repositoryArn: string; repositoryUri: string; createdAt: number }
+export type Image = { imageDigest: string; imageTags?: string[]; imageSizeInBytes?: number; imagePushedAt: number }
+export const listRepositories = (): Promise<Repository[]> => everything(nextToken => ecr('DescribeRepositories', { nextToken }), 'repositories', 'nextToken')
+export const listImages = (repositoryName: string): Promise<Image[]> => everything(nextToken => ecr('DescribeImages', { repositoryName, nextToken }), 'imageDetails', 'nextToken')
+export const createRepository = (repositoryName: string) => ecr('CreateRepository', { repositoryName })
+export const deleteRepository = (repositoryName: string) => ecr('DeleteRepository', { repositoryName, force: true })

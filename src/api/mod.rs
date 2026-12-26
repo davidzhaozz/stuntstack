@@ -112,6 +112,22 @@ impl Api {
     // ---- tags, the same for both versions ----
 
     fn tags(&self, method: &Method, arn: &str, query: &[(String, String)], input: &Value, scope: &Scope) -> Result<Response<Body>> {
+        let change = |tags: &mut serde_json::Map<String, Value>| match *method {
+            Method::DELETE => tags.retain(|k, _| !query.iter().any(|(n, v)| n == "tagKeys" && v == k)),
+            _ => tags.extend(input["tags"].as_object().cloned().unwrap_or_default()),
+        };
+        if let Some((table, id)) = arn.split_once("/apikeys/").map(|a| (KEY, a.1)).or(arn.split_once("/usageplans/").map(|a| (PLAN, a.1))) {
+            let mut x = self.kv.get(table, id)?.filter(|x| x["Place"] == json!([scope.region, scope.account()])).ok_or_else(|| missing(if table == KEY { "API Key" } else { "Usage Plan" }))?;
+            if !x["tags"].is_object() {
+                x["tags"] = json!({});
+            }
+            if *method == Method::GET {
+                return reply(200, json!({"tags": x["tags"]}));
+            }
+            change(x["tags"].as_object_mut().unwrap());
+            self.kv.put(table, id, &x)?;
+            return reply(204, Value::Null);
+        }
         let rest = arn.contains("/restapis/");
         let mut parts = arn.split('/').skip_while(|p| *p != "restapis" && *p != "apis").skip(1);
         let mut a = self.mine(parts.next().unwrap_or(""), scope, rest)?;
@@ -124,11 +140,10 @@ impl Api {
             holder["tags"] = json!({});
         }
         let tags = holder["tags"].as_object_mut().unwrap();
-        match *method {
-            Method::GET => return reply(200, json!({"tags": tags})),
-            Method::DELETE => tags.retain(|k, _| !query.iter().any(|(n, v)| n == "tagKeys" && v == k)),
-            _ => tags.extend(input["tags"].as_object().cloned().unwrap_or_default()),
+        if *method == Method::GET {
+            return reply(200, json!({"tags": tags}));
         }
+        change(tags);
         self.save(&a)?;
         reply(204, Value::Null)
     }

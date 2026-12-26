@@ -35,12 +35,6 @@ fn failed(m: impl Into<String>) -> End {
     ("TaskFailedToStart", m.into())
 }
 
-/// Private registries on AWS are never contacted; a local image with the same name is used.
-fn ecr(image: &str) -> Option<&str> {
-    let (host, name) = image.split_once('/')?;
-    (host.contains(".dkr.ecr.") && host.ends_with(".amazonaws.com")).then_some(name)
-}
-
 impl Ecs {
     fn note(&self, arn: &str, f: impl FnOnce(&mut Value)) {
         let mut before = Value::Null;
@@ -275,12 +269,12 @@ impl Ecs {
     }
 
     async fn image(&self, image: &str, arch: Option<&str>) -> std::result::Result<String, String> {
+        if let Some(i) = self.containers.private_image(image, arch).await? {
+            return Ok(i);
+        }
         let docker = &self.containers.docker;
         if docker.has_image(image).await? {
             return Ok(image.into());
-        }
-        if let Some(name) = ecr(image) {
-            return if docker.has_image(name).await? { Ok(name.into()) } else { Err(format!("{image} is a private registry on AWS, which this emulator does not contact. Build the image here first: docker build -t {name} .")) };
         }
         docker.pull(image, arch).await?;
         Ok(image.into())
@@ -536,15 +530,5 @@ impl Ecs {
             if t["attachments"][0].is_object() { t["attachments"][0]["status"] = json!("DELETED"); }
             for c in t["containers"].as_array_mut().unwrap() { (c["lastStatus"], c["networkBindings"]) = (json!("STOPPED"), json!([])); }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn private_images() {
-        assert_eq!(super::ecr("123456789012.dkr.ecr.us-east-1.amazonaws.com/team/app:1"), Some("team/app:1"));
-        assert_eq!(super::ecr("public.ecr.aws/x/y"), None);
-        assert_eq!(super::ecr("nginx"), None);
     }
 }

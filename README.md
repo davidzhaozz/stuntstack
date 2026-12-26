@@ -2,7 +2,7 @@
 
 **Develop for AWS on your own computer. Free for everyone, including companies.**
 
-Stuntstack is a local emulator compatible with 19 AWS services, written in Rust. Your code uses the normal AWS SDK, in any language, and needs no AWS account.
+Stuntstack is a local emulator compatible with 21 AWS services, written in Rust. Your code uses the normal AWS SDK, in any language, and needs no AWS account.
 
 Think of it as a stunt double for your cloud stack: it takes the falls while you build.
 
@@ -28,7 +28,7 @@ How that compares with LocalStack, the best-known tool of this kind:
 | ECS and Fargate, load balancers, HTTP and WebSocket APIs | Free | Paid plan |
 | X-Ray, Bedrock | Free | Ultimate plan, $89 per license a month |
 | Keeps your data after a restart | Free | Paid plan |
-| Number of AWS services | 19 | Many more, CloudFormation among them |
+| Number of AWS services | 21 | Many more |
 | Maturity | New | In wide use for years |
 
 From LocalStack's [pricing](https://www.localstack.cloud/pricing) and [licensing](https://docs.localstack.cloud/aws/licensing/) pages, read on December 25, 2026, with yearly billing. Its free Hobby plan is for non-commercial use. If you need the services that only LocalStack has, it is the better choice.
@@ -103,7 +103,14 @@ docker run --network stuntstack_default -e AWS_ENDPOINT_URL=http://stuntstack:45
 
 **Back to real AWS:** open a new terminal, or `unset AWS_ENDPOINT_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY`. Your code does not change.
 
-CloudFormation is not built yet, so CDK, SAM and similar tools cannot deploy here. Create what you need with the SDK, the CLI or a [starting data](#starting-data) file.
+**CDK and SAM** use the same settings. Deploy as you would to AWS:
+
+```sh
+npx cdk bootstrap && npx cdk deploy        # CDK
+sam build && sam deploy --resolve-s3       # SAM
+```
+
+You can also create what you need with a [starting data](#starting-data) file.
 
 ## The web interface
 
@@ -200,6 +207,8 @@ STUNTSTACK_SEED_DIR=/path/to/project/seed bash install.sh
 | Step Functions | Standard and Express workflows in JSONPath and JSONata: every state type, variables, retries and catchers, distributed maps with S3 files, task tokens, activities, versions and aliases, redrive, `TestState`, and a live drawing of each run. Calls Lambda, ECS, SQS, SNS, DynamoDB, EventBridge, API Gateway, Bedrock, S3, Secrets Manager and other workflows |
 | Load balancers | Application load balancers with listeners, rules, weights, redirects, health checks, WebSockets, and targets in ECS, Lambda or at an IP address |
 | API Gateway | HTTP, REST and WebSocket APIs: Lambda, HTTP, mock and AWS service integrations, mapping templates, validation, API keys, CORS, and JWT and Lambda authorizers |
+| CloudFormation | Stacks from JSON and YAML templates: every common function, conditions, mappings, change sets, updates and replacements, rollback, outputs and exports, nested stacks, custom resources, links to parameters and secrets, and SAM templates. 72 resource types of the services here. CDK and SAM deploy through it |
+| ECR | Repositories, and a real registry to push to and pull from. Lambda and ECS run images from it |
 | CloudWatch Logs | Groups, streams, retention and filter patterns. Functions write here by themselves |
 | X-Ray | Segments from X-Ray SDKs (UDP port 2000) or the API, search, service graph, sampling rules, and a timeline of every trace |
 | S3 | Buckets, objects, listing, multipart, versioning, copies, checksums, presigned URLs, tags, storage classes, Glacier restore, and events to SQS, SNS, Lambda and EventBridge |
@@ -219,7 +228,7 @@ STUNTSTACK_SEED_DIR=/path/to/project/seed bash install.sh
 | AgentCore Identity | Workload identities, API keys and OAuth providers. Tokens for the agent itself, for a user who signs in with a browser, and in exchange for a user's token. Secrets are kept in the local Secrets Manager |
 | Everything else | Answers `NotImplemented` |
 
-Planned next: a local image registry, EventBridge Scheduler and Pipes, and the Code Interpreter and Browser tools of AgentCore. [COVERAGE.md](COVERAGE.md) has the whole list.
+Planned next: EventBridge Scheduler and Pipes, and the Code Interpreter and Browser tools of AgentCore. [COVERAGE.md](COVERAGE.md) has the whole list.
 
 ### Differences from AWS
 
@@ -234,11 +243,17 @@ Planned next: a local image registry, EventBridge Scheduler and Pipes, and the C
 - Every request is allowed, whatever the IAM policies say. To assume a role it has to exist here; its trust policy is not checked, and expired credentials keep working.
 - KMS keys are stored unprotected in the data folder. Use them for test data only.
 - Limits on speed, such as provisioned capacity, are never applied.
-- Lambda: the first use of a language downloads its runtime image, 200 to 700 MB. Failed asynchronous calls are retried after seconds, not minutes, and waiting ones are lost when the emulator stops. Triggers handle one batch at a time. Kinesis, Kafka and MQ triggers, SnapStart, VPC settings and file systems are refused.
+- Lambda: the first use of a language downloads its runtime image, 200 to 700 MB. Failed asynchronous calls are retried after seconds, not minutes, and waiting ones are lost when the emulator stops. Triggers handle one batch at a time. Kinesis, Kafka and MQ triggers, SnapStart, VPC settings and file systems are refused. Node.js functions get a small helper through `NODE_OPTIONS`, so that bucket names in host names work; your own value is kept.
 - ECS: tasks run on this computer whatever their launch type. Task roles, security groups and subnets are accepted but not enforced. All tasks share one network and can reach each other. Restarting the emulator stops all tasks; services then start new ones. Automatic scaling, FireLens, daemon services, blue/green deployments, managed EBS volumes and `ecs:ExecuteCommand` are refused. EFS volumes are kept as ordinary Docker volumes.
 - Step Functions: a workflow that uses a service which is not built here is refused when you create it. `http:invoke`, encryption settings, and changing a map run while it runs are refused as well. Restarting the emulator stops running executions; redrive them to go on from the step they were in. The last 1,000 executions of each workflow are kept.
 - Load balancers: every listener answers on the emulator's own port, and HTTPS listeners answer over plain HTTP. New targets are checked every second or so, not at the interval you set. Sticky sessions, sign-in actions, and network, gateway and classic load balancers are refused.
 - API Gateway: throttling, quotas and caching are saved but not applied. Importing OpenAPI files, private integrations, custom domains and Cognito authorizers are refused.
+- CloudFormation: a template with a resource type or property that is not known here is refused before anything is created. Permissions, `RoleARN`, stack policies and timeouts are not applied, and notifications are not sent. `UpdatePolicy` is ignored. Drift detection, StackSets, importing resources, macros other than SAM, `Fn::ForEach` and `CreationPolicy` are refused.
+- CloudFormation records some resources without building them, so that common templates deploy: VPCs, subnets, security groups and other EC2 networking, CloudWatch alarms and dashboards, metric filters, and automatic scaling. They get an ID and do nothing. Some properties of other resources also have no effect, such as `AccessControl` of a bucket and `ProvisionedConcurrencyConfig` of a function; they are the third column of the list in [catalog.rs](src/cfn/catalog.rs).
+- CloudFormation turns the address of an API, `https://<id>.execute-api.<region>.amazonaws.com`, into its local address, so outputs can be opened.
+- SAM: `DefinitionBody`, `DefinitionUri`, `AWS::Serverless::Application`, `GraphQLApi`, `Connector` and Cognito sign-in are refused.
+- EC2 only lists availability zones, which CDK asks for. Everything else in it is refused.
+- ECR accepts any password. Images are not scanned, and lifecycle policies are saved but not applied.
 - CloudWatch Logs has no Insights queries, subscription filters or metric filters. CloudWatch metrics and alarms are not built.
 - X-Ray does not accept OpenTelemetry's own format, and has no groups or insights.
 - Local models are weaker than the ones in Bedrock. Small ones sometimes skip a tool and make up its result, so test prompts on real Bedrock before relying on them.
@@ -262,6 +277,7 @@ Code in Lambda, ECS and AgentCore gets `AWS_ENDPOINT_URL` set, so its AWS SDK fi
 - Inside a container `127.0.0.1` is the container itself. Settings that contain the emulator's address, such as a queue URL, are changed for you. To reach something else on your computer, use `host.docker.internal`.
 - If your code sets an SDK `endpoint` by hand, let `AWS_ENDPOINT_URL` win. WebSocket code often does this: `new ApiGatewayManagementApiClient(process.env.AWS_ENDPOINT_URL ? {} : { endpoint: ... })`.
 - ECS uses images you built on this computer as they are. An image name in your private ECR registry, such as `123456789012.dkr.ecr.us-east-1.amazonaws.com/shop:1`, uses your local image `shop:1`. The emulator never signs in to AWS to download one.
+- To use the local registry instead, create a repository and push to its `repositoryUri`. The address starts with `localhost:4566`, or `registry.localhost:4566` where Docker runs in its own virtual machine, as Docker Desktop does.
 - The ports of a task are open on 127.0.0.1 under a free port, listed in `networkBindings` and in the web interface. To open a shell in a container, use the `docker exec` command shown there.
 - Load balancers get names such as `http://web-1a2b3c4d.elb.us-east-1.localhost:4566`, or use `http://127.0.0.1:4566/_elb/web/`. With several listeners, HTTPS comes first; `/_elb/web:8080/` picks one by its port.
 - `StartSyncExecution` and `TestState` put `sync-` in front of the host name, which `127.0.0.1` cannot have. In containers this just works. On your computer, turn it off in the client: `Config(inject_host_prefix=False)` in Python, `disableHostPrefix: true` in TypeScript. Or use `http://aws.localhost:4566` as the endpoint, if your system resolves such names (macOS does).

@@ -35,9 +35,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: data, files: "test_dynamodb test_sqs test_s3 test_sts test_events test_security test_local" }
+          - { name: data, files: "test_dynamodb test_sqs test_s3 test_sts test_events test_security test_local test_cloudformation" }
           - { name: ai, files: "test_bedrock test_agentcore test_agentcore_gateway test_agentcore_identity test_agentcore_memory" }
-          - { name: functions, files: "test_lambda test_api test_sfn" }
+          - { name: functions, files: "test_lambda test_api test_sfn test_deploy test_ecr" }
           - { name: containers, files: "test_ecs test_install_addons test_install_docker test_skills" }
     name: python (${{ matrix.name }})
     steps:

@@ -30,6 +30,9 @@ mod pattern;
 mod query;
 mod recent;
 mod calls;
+mod cfn;
+mod ec2;
+mod ecr;
 mod s3;
 mod schedule;
 mod secrets;
@@ -82,6 +85,8 @@ struct App {
     ecs: Arc<ecs::Ecs>,
     elb: Arc<elb::Elb>,
     sfn: Arc<sfn::Sfn>,
+    ecr: Arc<ecr::Ecr>,
+    cfn: Arc<cfn::Cfn>,
 }
 
 /// What the request's SigV4 credential scope says about it.
@@ -239,7 +244,7 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         let body = serde_json::json!({
             "status": "running",
             "version": env!("CARGO_PKG_VERSION"),
-            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway", "ecs", "elasticloadbalancing", "states"],
+            "services": ["s3", "sts", "bedrock", "bedrock-agentcore", "sqs", "sns", "events", "dynamodb", "kms", "secretsmanager", "ssm", "iam", "logs", "lambda", "xray", "apigateway", "ecs", "elasticloadbalancing", "states", "ecr", "cloudformation", "ec2"],
         });
         let res = Response::builder().header("content-type", "application/json");
         return ("health", res.body(Body::from(body.to_string())).unwrap());
@@ -256,6 +261,14 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
     }
     if let Some(rest) = path.strip_prefix("/_ecs/v4/") {
         return ("ecs", app.ecs.metadata(rest));
+    }
+    // Docker pushes images here and pulls them.
+    let signed = req.uri().query().is_some_and(|q| q.contains("X-Amz-")) || req.headers().get("authorization").is_some_and(|a| a.as_bytes().starts_with(b"AWS4"));
+    if !signed && (path == "/v2" || path == "/v2/" || (path.starts_with("/v2/") && ["/blobs/", "/manifests/", "/tags/list"].iter().any(|p| path.contains(p)))) {
+        return ("ecr", app.ecr.registry(req).await);
+    }
+    if let Some(token) = path.strip_prefix("/_cfn-response/") {
+        return ("cloudformation", app.cfn.answer(token, req).await);
     }
     let Some(query) = util::parse_form(req.uri().query().unwrap_or("")) else {
         let e = AwsError::new(400, "InvalidURI", "Couldn't parse the specified URI.");
@@ -299,6 +312,9 @@ async fn dispatch(app: &Arc<App>, req: Request<Body>, request_id: &str) -> (&'st
         // Sending to a WebSocket client; the connection's ID says which API it belongs to.
         Some("execute-api") if path.contains("/@connections/") => ("execute-api", app.api.manage_socket(&path, req).await),
         Some("states") => ("states", app.sfn.handle(req, scope.as_ref().unwrap()).await),
+        Some("ec2") => ("ec2", ec2::handle(req, scope.as_ref().unwrap(), request_id).await),
+        Some("ecr") => ("ecr", app.ecr.handle(req, scope.as_ref().unwrap()).await),
+        Some("cloudformation") => ("cloudformation", app.cfn.handle(req, scope.as_ref().unwrap(), request_id).await),
         Some("ecs") => ("ecs", app.ecs.handle(req, scope.as_ref().unwrap()).await),
         Some("elasticloadbalancing") => ("elb", app.elb.handle(req, scope.as_ref().unwrap(), request_id).await),
         Some("xray") => ("xray", app.xray.handle(req).await),
@@ -358,6 +374,10 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let sns = sns::Sns::new(kv.clone(), targets.clone(), model.in_container, base.clone());
     let events = events::Events::open(&config.data_dir, kv.clone(), targets.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let lambda = lambda::Lambda::new(&config.data_dir, kv.clone(), s3.clone(), logs.clone(), dynamo.clone(), targets.clone(), containers.clone(), xray.clone(), base.clone()).map_err(|e| std::io::Error::other(e.message))?;
+    // Docker Desktop passes such names on to this computer, but not "localhost" itself.
+    let registry = format!("{}localhost:{}", if containers.docker.apart().await { "registry." } else { "" }, containers.public_port());
+    let ecr = ecr::Ecr::open(&config.data_dir, kv.clone(), registry).map_err(|e| std::io::Error::other(e.message))?;
+    let _ = containers.ecr.set(ecr.clone());
     let own = own::Own::new(&containers);
     let sfn = sfn::Sfn::new(kv.clone(), logs.clone(), xray.clone(), own.clone(), targets.clone(), s3.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let _ = targets.sfn.set(sfn.clone());
@@ -369,6 +389,7 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     let ecs = ecs::Ecs::new(kv.clone(), logs.clone(), s3.clone(), secrets.clone(), ssm.clone(), elb.clone(), targets.clone(), containers.clone()).map_err(|e| std::io::Error::other(e.message))?;
     let _ = targets.ecs.set(ecs.clone());
     let _ = (targets.sns.set(sns.clone()), targets.events.set(events.clone()), targets.lambda.set(lambda.clone()), s3.targets.set(targets.clone()));
+    let cfn = cfn::Cfn::new(kv.clone(), own.clone(), ecr.clone(), containers.clone(), base.clone()).map_err(|e| std::io::Error::other(e.message))?;
     tokio::spawn(dynamo.clone().watch());
     // Clear away agents left by a crash before any new ones can start.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(10), containers.remove_all()).await;
@@ -380,7 +401,7 @@ pub async fn serve(addr: SocketAddr, config: Config) -> std::io::Result<()> {
     tokio::spawn(ecs.clone().watch());
     tokio::spawn(sfn.clone().watch());
     println!("Listening on http://{} with data in {}", listener.local_addr()?, config.data_dir.display());
-    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, calls: calls::Calls::default(), s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb, sfn }));
+    let app = Router::new().fallback(handle).with_state(Arc::new(App { config, calls: calls::Calls::default(), s3, model, agents: agents.clone(), sqs, sns, events, dynamo, kv, kms, secrets, ssm, iam, logs, lambda, xray, api, ecs, elb, sfn, ecr, cfn }));
     if let Some(d) = daemon {
         tokio::spawn(axum::serve(d, app.clone()).into_future());
     }

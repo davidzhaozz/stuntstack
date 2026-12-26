@@ -4,7 +4,9 @@ import * as api from './api'
 import { Addons } from './Addons'
 import { AgentCore } from './AgentCore'
 import { Bedrock } from './Bedrock'
+import { Cfn } from './Cfn'
 import { Dynamo } from './Dynamo'
+import { Ecr } from './Ecr'
 import { Ecs } from './Ecs'
 import { Elb } from './Elb'
 import { Sfn } from './Sfn'
@@ -115,6 +117,8 @@ function App() {
         {page === 'lambda' && <Lambda name={arg} />}
         {page === 'ecs' && <Ecs name={arg} />}
         {page === 'states' && <Sfn name={arg} />}
+        {page === 'cloudformation' && <Cfn name={arg} />}
+        {page === 'ecr' && <Ecr name={arg} />}
         {page === 'elb' && <Elb name={arg} />}
         {page === 'apigateway' && <Gateway id={arg} />}
         {page === 'logs' && <Logs name={arg} />}

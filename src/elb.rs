@@ -390,7 +390,7 @@ impl Elb {
                 let id = id();
                 let arn = format!("{place}loadbalancer/app/{name}/{id}");
                 let zones: Vec<_> = subnets.iter().enumerate().map(|(i, s)| json!({"ZoneName": format!("{}{}", scope.region, (b'a' + (i % 3) as u8) as char), "SubnetId": s, "LoadBalancerAddresses": []})).collect();
-                let b = json!({"LoadBalancerArn": arn, "DNSName": format!("{name}-{}.elb.{}.localhost:{}", &id[..8], scope.region, self.port), "CanonicalHostedZoneId": "Z35SXDOTRQ7X7K", "CreatedTime": iso(now_ms()), "LoadBalancerName": name, "Scheme": input["Scheme"].as_str().unwrap_or("internet-facing"), "VpcId": "vpc-local", "State": {"Code": "active"},
+                let b = json!({"LoadBalancerArn": arn, "DNSName": format!("{}-{}.elb.{}.localhost:{}", name.to_lowercase(), &id[..8], scope.region, self.port), "CanonicalHostedZoneId": "Z35SXDOTRQ7X7K", "CreatedTime": iso(now_ms()), "LoadBalancerName": name, "Scheme": input["Scheme"].as_str().unwrap_or("internet-facing"), "VpcId": "vpc-local", "State": {"Code": "active"},
                     "Type": "application", "AvailabilityZones": zones, "SecurityGroups": input["SecurityGroups"].as_array().cloned().unwrap_or_default(), "IpAddressType": input["IpAddressType"].as_str().unwrap_or("ipv4"), "_tags": input["Tags"], "_attributes": {"idle_timeout.timeout_seconds": "60", "deletion_protection.enabled": "false", "routing.http2.enabled": "true"}});
                 self.kv.put(BALANCER, &arn, &b)?;
                 Ok(json!({"LoadBalancers": [plain(b)]}))

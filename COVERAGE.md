@@ -10,12 +10,11 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | Cannot copy | 237 | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | 28 | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and AgentCore Runtime, Memory, Gateway and Identity work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudFormation, ECR, CloudWatch Logs, X-Ray, Bedrock model calls and AgentCore Runtime, Memory, Gateway and Identity work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 
-- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and AgentCore Runtime, Memory, Gateway and Identity
-- **Stage 4:** A local image registry (ECR)
+- **Done:** S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudFormation, ECR, CloudWatch Logs, X-Ray, Bedrock through Ollama, and AgentCore Runtime, Memory, Gateway and Identity
 - **Stage 5:** EventBridge Scheduler and Pipes
 - **Stage 6:** The AgentCore tools: Code Interpreter and Browser
 - **Stage 7:** Databases, caches, sign-in, email, and CloudWatch metrics
@@ -42,8 +41,8 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 | API Gateway | Built | Our own code | REST APIs; mapping templates cover common uses; throttling and caching are not applied |
 | XRay | Built | Our own code | Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph |
 | ECS | Built | Docker containers | Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks, services; no autoscaling or VPC isolation |
+| ECR | Built | Our own image registry | Any password works; no vulnerability scanning; lifecycle policies are saved but not applied |
 | Step Functions | Built | Our own workflow engine | Standard and Express, JSONPath and JSONata, distributed maps; tasks can call only services built here |
-| ECR | 4 | A local image registry | No vulnerability scanning |
 | Scheduler | 5 | Our own code |  |
 | Pipes | 5 | Our own code | Sources and targets built here only |
 | Kinesis | 7 | Our own code | Throughput limits are not simulated |
@@ -63,17 +62,17 @@ This sorts all 459 services in the AWS SDK (botocore 1.45.8, 20,956 operations).
 |---|---|---|---|
 | IAM | Built | Users, roles and policies are stored | Permissions are not enforced at first; an optional check for common policies could follow |
 | Elastic Load Balancing v2 | Built | Our own HTTP proxy | Application load balancers only |
+| CloudFormation | Built | Our own code. Creates the resources built here; CDK and SAM deploy through it | Unknown resource types are refused; networking, alarms and scaling are only recorded |
 | Bedrock Runtime | Started | Ollama, or real Bedrock if chosen | Local models answer differently from Claude; images and guardrails are limited |
 | Bedrock | Started | Lists the models that are set up | No fine-tuning, provisioned capacity or evaluations |
 | Bedrock AgentCore | Started | Runtime, Memory, Gateway and Identity work. Stage 6: Code Interpreter, Browser | Containers isolate less than AWS's microVMs; what memory learns depends on the local model; payments, evaluations and A/B tests are not covered |
 | Bedrock AgentCore Control | Started | Runtimes, endpoints, memories, gateways, targets, workload identities and credential providers work. Stage 6: tools | Policy, registry and payment features are not covered |
-| Application Auto Scaling | 4 | Settings are stored | Nothing scales by itself |
 | CloudWatch | 7 | Metrics and alarms | No anomaly detection; dashboards are stored only |
 | Cognito Identity Provider | 7 | Sign-up, sign-in and real tokens | Hosted login page, social login and advanced security are limited |
 | Cognito Identity | 7 | Issues local credentials |  |
 | ACM | 7 | Self-signed certificates | Browsers will not trust them unless you add them |
 | Route 53 | 7 | Records are stored; local names only | Never changes public DNS |
-| CloudFormation | 8 | Creates the resources built here | Needed for CDK and SAM; any resource not built here fails clearly |
+| Application Auto Scaling | 8 | Settings are stored | Nothing scales by itself |
 | CloudControl | 8 | Follows CloudFormation |  |
 | Resource Groups Tagging API | 8 | Our own code |  |
 | schemas | 8 | Schemas are stored | No automatic discovery at first |

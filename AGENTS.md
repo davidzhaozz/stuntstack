@@ -25,7 +25,7 @@ The Python and Node tests run `target/debug/stuntstack`, so run `cargo build` fi
 | Path | What |
 |---|---|
 | `src/lib.rs` | Start, and which service gets each request |
-| `src/<service>.rs`, `src/<service>/` | One per AWS service. `sfn` is Step Functions, `api` is API Gateway, `dynamo` is DynamoDB |
+| `src/<service>.rs`, `src/<service>/` | One per AWS service. `sfn` is Step Functions, `api` is API Gateway, `dynamo` is DynamoDB, `cfn` is CloudFormation |
 | `src/console.rs` | What only the web interface needs, under `/_console/api/` |
 | `src/docker.rs`, `src/containers.rs` | Containers for functions, tasks and agents |
 | `src/own.rs` | Calls from one service to another inside the emulator |

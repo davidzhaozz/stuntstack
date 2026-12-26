@@ -37,6 +37,12 @@ pub fn child<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
         .map(|n| n.text().unwrap_or(""))
 }
 
+/// Text of the first element with this name, wherever it is.
+pub fn first(text: &str, name: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(text).ok()?;
+    doc.descendants().find(|n| n.is_element() && n.tag_name().name() == name).map(|n| n.text().unwrap_or("").to_string())
+}
+
 pub fn elements<'a, 'i: 'a>(
     node: roxmltree::Node<'a, 'i>,
     name: &'a str,

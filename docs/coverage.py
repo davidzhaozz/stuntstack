@@ -24,7 +24,7 @@ CLOSE = {
     "apigateway": ("Built", "Our own code", "REST APIs; mapping templates cover common uses; throttling and caching are not applied"),
     "xray": ("Built", "Our own code", "Accepts X-Ray SDK traces, not OpenTelemetry's format yet; timeline and service graph"),
     "ecs": ("Built", "Docker containers", "Fargate tasks with sidecars sharing localhost and volumes, startup order, health checks, services; no autoscaling or VPC isolation"),
-    "ecr": (4, "A local image registry", "No vulnerability scanning"),
+    "ecr": ("Built", "Our own image registry", "Any password works; no vulnerability scanning; lifecycle policies are saved but not applied"),
     "stepfunctions": ("Built", "Our own workflow engine", "Standard and Express, JSONPath and JSONata, distributed maps; tasks can call only services built here"),
     "scheduler": (5, "Our own code", ""),
     "pipes": (5, "Our own code", "Sources and targets built here only"),
@@ -47,12 +47,12 @@ PARTIAL = {
     "iam": ("Built", "Users, roles and policies are stored", "Permissions are not enforced at first; an optional check for common policies could follow"),
     "cloudwatch": (7, "Metrics and alarms", "No anomaly detection; dashboards are stored only"),
     "elbv2": ("Built", "Our own HTTP proxy", "Application load balancers only"),
-    "application-autoscaling": (4, "Settings are stored", "Nothing scales by itself"),
+    "application-autoscaling": (8, "Settings are stored", "Nothing scales by itself"),
     "cognito-idp": (7, "Sign-up, sign-in and real tokens", "Hosted login page, social login and advanced security are limited"),
     "cognito-identity": (7, "Issues local credentials", ""),
     "acm": (7, "Self-signed certificates", "Browsers will not trust them unless you add them"),
     "route53": (7, "Records are stored; local names only", "Never changes public DNS"),
-    "cloudformation": (8, "Creates the resources built here", "Needed for CDK and SAM; any resource not built here fails clearly"),
+    "cloudformation": ("Built", "Our own code. Creates the resources built here; CDK and SAM deploy through it", "Unknown resource types are refused; networking, alarms and scaling are only recorded"),
     "cloudcontrol": (8, "Follows CloudFormation", ""),
     "resourcegroupstaggingapi": (8, "Our own code", ""),
     "schemas": (8, "Schemas are stored", "No automatic discovery at first"),
@@ -118,8 +118,7 @@ CANNOT = {
         "ds ds-data pca-connector-ad pca-connector-scep",
 }
 STAGES = [
-    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock through Ollama, and AgentCore Runtime, Memory, Gateway and Identity"),
-    (4, "A local image registry (ECR)"),
+    ("Done", "S3, SQS, SNS, EventBridge, DynamoDB, Secrets Manager, Parameter Store, KMS, IAM, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudFormation, ECR, CloudWatch Logs, X-Ray, Bedrock through Ollama, and AgentCore Runtime, Memory, Gateway and Identity"),
     (5, "EventBridge Scheduler and Pipes"),
     (6, "The AgentCore tools: Code Interpreter and Browser"),
     (7, "Databases, caches, sign-in, email, and CloudWatch metrics"),
@@ -165,7 +164,7 @@ This sorts all {total} services in the AWS SDK (botocore {botocore.__version__},
 | Cannot copy | {len(cannot)} | Depends on something only AWS has, or is not worth copying |
 | Not reviewed | {len(unsorted)} | Recent or unfamiliar services that need research first |
 
-**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudWatch Logs, X-Ray, Bedrock model calls and AgentCore Runtime, Memory, Gateway and Identity work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
+**S3, DynamoDB, SQS, SNS, EventBridge, Secrets Manager, Parameter Store, KMS, IAM, STS, Lambda, Step Functions, ECS and Fargate, load balancers, API Gateway, CloudFormation, ECR, CloudWatch Logs, X-Ray, Bedrock model calls and AgentCore Runtime, Memory, Gateway and Identity work through the AWS SDK today.** Six add-on servers (Kafka, OpenSearch, PostgreSQL, MySQL, Valkey, RabbitMQ) can also be used directly. Everything else is a plan, and answers `NotImplemented` until it is built. "Close match" never means every operation.
 
 ## Build order
 

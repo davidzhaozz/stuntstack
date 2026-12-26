@@ -106,7 +106,9 @@ fn empty(status: u16) -> Response<Body> {
 
 /// Finds a bucket named in the host, as in `my-bucket.s3.localhost:4566`.
 fn host_bucket(host: &str) -> Option<&str> {
-    let name = host.split(':').next()?.strip_suffix(".localhost")?;
+    let host = host.split(':').next()?;
+    // From a container, this computer has another name.
+    let name = host.strip_suffix(".localhost").or(host.strip_suffix(".host.docker.internal"))?;
     if name == "s3" || (name.starts_with("s3.") && !name[3..].contains('.')) {
         return None;
     }
@@ -906,7 +908,8 @@ mod tests {
         assert_eq!(host_bucket("pics.s3.localhost:4566"), Some("pics"));
         assert_eq!(host_bucket("my.pics.s3.us-west-2.localhost"), Some("my.pics"));
         assert_eq!(host_bucket("pics.localhost:4566"), Some("pics"));
-        for path_style in ["localhost:4566", "127.0.0.1:4566", "s3.localhost", "s3.us-east-1.localhost:4566"] {
+        assert_eq!(host_bucket("pics.host.docker.internal:4566"), Some("pics"));
+        for path_style in ["host.docker.internal:4566", "localhost:4566", "127.0.0.1:4566", "s3.localhost", "s3.us-east-1.localhost:4566"] {
             assert_eq!(host_bucket(path_style), None, "{path_style}");
         }
     }

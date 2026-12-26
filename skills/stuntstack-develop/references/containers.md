@@ -1,6 +1,6 @@
 # ECS, Fargate and load balancers
 
-Tasks run as real containers, so this needs Docker. Images you built on this computer are used as they are: `docker build -t shop:1 .`, then `"image": "shop:1"`. There is no local registry, and nothing has to be pushed. A name in a private ECR registry, such as `123456789012.dkr.ecr.us-east-1.amazonaws.com/shop:1`, uses the local image `shop:1`.
+Tasks run as real containers, so this needs Docker. Images you built on this computer are used as they are: `docker build -t shop:1 .`, then `"image": "shop:1"`. Nothing has to be pushed. If the project pushes to ECR, that works too: create the repository and push to its `repositoryUri`. A name in a private ECR registry, such as `123456789012.dkr.ecr.us-east-1.amazonaws.com/shop:1`, uses the local image `shop:1`.
 
 ## A Fargate service with a sidecar, behind a load balancer (Python)
 

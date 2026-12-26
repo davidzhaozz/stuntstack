@@ -15,6 +15,13 @@ pub struct Containers {
     /// Set when the emulator stops, so nothing new starts and vanished containers are no surprise.
     pub closing: std::sync::atomic::AtomicBool,
     creating: Arc<tokio::sync::RwLock<()>>,
+    pub ecr: std::sync::OnceLock<Arc<crate::ecr::Ecr>>,
+}
+
+/// The image's name without the address of a private registry on AWS.
+fn in_ecr(image: &str) -> Option<&str> {
+    let (host, name) = image.split_once('/')?;
+    (host.contains(".dkr.ecr.") && host.ends_with(".amazonaws.com")).then_some(name)
 }
 
 /// How a new container is connected, and where it finds this emulator.
@@ -66,7 +73,25 @@ impl Containers {
                 id
             }
         };
-        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("stuntstack.instance={instance}"), in_container, port, xray_port, making: Default::default(), closing: Default::default(), creating: Default::default() }))
+        Ok(Arc::new(Containers { docker: Docker::new(), label: format!("stuntstack.instance={instance}"), in_container, port, xray_port, making: Default::default(), closing: Default::default(), creating: Default::default(), ecr: Default::default() }))
+    }
+
+    /// The image that a name in a private registry on AWS stands for: one that was built here, or one
+    /// that was pushed to this emulator's registry. AWS is never contacted. Other names stay as they are.
+    pub async fn private_image(&self, image: &str, arch: Option<&str>) -> std::result::Result<Option<String>, String> {
+        let Some(ecr) = self.ecr.get() else { return Ok(None) };
+        let Some(name) = in_ecr(image).or(image.strip_prefix(&format!("{}/", ecr.host))).or(image.strip_prefix(&format!("localhost:{}/", self.public_port()))) else { return Ok(None) };
+        if let Some(pushed) = ecr.held(name) {
+            // A tag may have been pushed again since. What is here already is not downloaded twice.
+            match self.docker.refresh(&pushed, arch).await {
+                Err(e) if !self.docker.has_image(&pushed).await? => return Err(e),
+                _ => return Ok(Some(pushed)),
+            }
+        }
+        for local in [image, name] {
+            if self.docker.has_image(local).await? { return Ok(Some(local.into())) }
+        }
+        Err(format!("{image} is a private registry on AWS, which this emulator does not contact. Build the image here first: docker build -t {name} . or push it to {}/{name}", ecr.host))
     }
 
     /// Removes every container this emulator started, including any left by a crash.
@@ -123,11 +148,14 @@ impl Containers {
             .ok_or("The emulator's own container has no network".into())
     }
 
+    /// The port on this computer, which compose.yaml may map to another one in the container.
+    pub fn public_port(&self) -> String {
+        std::env::var("STUNTSTACK_PUBLIC_PORT").ok().filter(|p| !p.is_empty()).unwrap_or(self.port.to_string())
+    }
+
     pub async fn link(&self) -> std::result::Result<Link, String> {
         let mut settings = json!({"NanoCpus": 2_000_000_000u64, "Init": true});
-        let inside = self.port.to_string();
-        // The port on this computer, which compose.yaml may map to another one in the container.
-        let ports = [inside.clone(), std::env::var("STUNTSTACK_PUBLIC_PORT").ok().filter(|p| !p.is_empty()).unwrap_or(inside)];
+        let ports = [self.port.to_string(), self.public_port()];
         if self.in_container {
             // An IP address, because SDKs put bucket names in front of host names.
             let (network, host) = self.own_network().await?;
@@ -147,6 +175,12 @@ impl Containers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_images() {
+        assert_eq!(in_ecr("123456789012.dkr.ecr.us-east-1.amazonaws.com/team/app:1"), Some("team/app:1"));
+        assert_eq!(in_ecr("public.ecr.aws/x/y"), None);
+        assert_eq!(in_ecr("nginx"), None);
+    }
     #[test]
     fn local_addresses() {
         let l = Link { network: None, host: "h".into(), settings: json!({}), ports: ["4566".into(), "5000".into()] };
