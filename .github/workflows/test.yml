@@ -25,7 +25,13 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - uses: actions/upload-artifact@v7
-        with: { name: stuntstack, path: target/debug/stuntstack, retention-days: 1 }
+        with:
+          name: stuntstack
+          # A debug build reads the web interface from disk.
+          path: |
+            target/debug/stuntstack
+            web/dist
+          retention-days: 1
 
   python:
     needs: build
@@ -47,12 +53,13 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: tests/e2e/package-lock.json }
       - uses: actions/download-artifact@v8
-        with: { name: stuntstack, path: target/debug }
+        with: { name: stuntstack }
       - run: chmod +x target/debug/stuntstack
       # The emulator listens on 127.0.0.1 only, which containers on Linux cannot reach by themselves.
       - run: |
-          sudo sysctl -w net.ipv4.conf.docker0.route_localnet=1
-          for p in tcp udp; do sudo iptables -t nat -A PREROUTING -i docker0 -d 172.17.0.1 -p $p -j DNAT --to-destination 127.0.0.1; done
+          sudo sysctl -w net.ipv4.conf.all.route_localnet=1
+          # ECS tasks have their own network, whose name starts with br-.
+          for i in docker0 br-+; do for p in tcp udp; do sudo iptables -t nat -A PREROUTING -i $i -d 172.17.0.1 -p $p -j DNAT --to-destination 127.0.0.1; done; done
       - run: pip install -r tests/python/requirements.txt
       # The TypeScript examples in the skills use these.
       - run: npm --prefix tests/e2e ci
@@ -67,12 +74,14 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: tests/e2e/package-lock.json }
       - uses: actions/download-artifact@v8
-        with: { name: stuntstack, path: target/debug }
+        with: { name: stuntstack }
       - run: chmod +x target/debug/stuntstack
       # The emulator listens on 127.0.0.1 only, which containers on Linux cannot reach by themselves.
       - run: |
-          sudo sysctl -w net.ipv4.conf.docker0.route_localnet=1
-          for p in tcp udp; do sudo iptables -t nat -A PREROUTING -i docker0 -d 172.17.0.1 -p $p -j DNAT --to-destination 127.0.0.1; done
+          sudo sysctl -w net.ipv4.conf.all.route_localnet=1
+          # ECS tasks have their own network, whose name starts with br-.
+          for i in docker0 br-+; do for p in tcp udp; do sudo iptables -t nat -A PREROUTING -i $i -d 172.17.0.1 -p $p -j DNAT --to-destination 127.0.0.1; done; done
       - run: npm --prefix tests/e2e ci
       # The runner has Google Chrome.
       - run: cd tests/e2e && node --test --test-concurrency=2
+        timeout-minutes: 12
