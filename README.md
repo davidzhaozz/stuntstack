@@ -14,7 +14,7 @@ Think of it as a stunt double for your cloud stack: it takes the falls while you
 - **A page for every service.** Look inside queues, run functions, watch workflows, follow traces.
 - **AI included.** Bedrock and AgentCore calls are answered by a local model in Ollama, or by real Bedrock if you prefer.
 
-**Contents:** [Free for commercial use](#free-for-commercial-use) · [Install](#install) · [First program](#first-program) · [The web interface](#the-web-interface) · [AI models](#ai-models) · [Everyday commands](#everyday-commands) · [Problems](#problems) · [What works](#what-works) · [Differences from AWS](#differences-from-aws) · [Add-ons](#add-ons) · [Develop](#develop)
+**Contents:** [Free for commercial use](#free-for-commercial-use) · [Install](#install) · [First program](#first-program) · [The web interface](#the-web-interface) · [AI models](#ai-models) · [Use it with your AI coding tool](#use-it-with-your-ai-coding-tool) · [Everyday commands](#everyday-commands) · [Problems](#problems) · [What works](#what-works) · [Differences from AWS](#differences-from-aws) · [Add-ons](#add-ons) · [Develop](#develop)
 
 ## Free for commercial use
 
@@ -52,7 +52,7 @@ The installer:
 5. adds a profile called `local` to the AWS CLI, if you have it
 6. opens the web interface at <http://127.0.0.1:4566>
 
-To install without questions: `bash install.sh --yes`. All options: `bash install.sh --help`.
+To install without questions: `bash install.sh --yes`. If Ollama is not running, it finishes without a model. All options: `bash install.sh --help`.
 
 ## First program
 
@@ -134,6 +134,26 @@ Choose Ollama and the model. You can change both later on the Models page, which
 To use real Bedrock, choose it in the installer and name an AWS profile. Only model calls go to AWS, and they cost money. Your keys are not stored.
 
 [examples/python-agent](examples/python-agent) is a small agent built with AWS's AgentCore SDK and Strands that reads files from S3.
+
+## Use it with your AI coding tool
+
+Three skills teach Claude Code, Codex, Cursor, GitHub Copilot and Gemini CLI to set up Stuntstack, write AWS code for it, and find out why a call failed.
+
+For Claude Code:
+
+```sh
+claude plugin marketplace add davidzhaozz/stuntstack
+claude plugin install stuntstack@stuntstack
+```
+
+For the others, run this in your project:
+
+```sh
+git clone --depth 1 https://github.com/davidzhaozz/stuntstack.git /tmp/stuntstack
+mkdir -p .agents/skills && cp -R /tmp/stuntstack/skills/stuntstack-* .agents/skills/
+```
+
+Then ask, for example: "Set up Stuntstack for this project, so I can run it without an AWS account." [docs/ai.md](docs/ai.md) has more examples, and how to keep an AI away from your real AWS account.
 
 ## Everyday commands
 
@@ -273,6 +293,8 @@ bash install.sh --with kafka,opensearch
 [COVERAGE.md](COVERAGE.md) lists every AWS service and whether it can be copied.
 
 ## Develop
+
+Using an AI tool to change Stuntstack? It reads [AGENTS.md](AGENTS.md).
 
 ```sh
 npm --prefix web ci && npm --prefix web run build

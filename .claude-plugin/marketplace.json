@@ -1,0 +1,12 @@
+{
+  "name": "stuntstack",
+  "description": "Skills for building AWS applications on your own computer with Stuntstack",
+  "owner": { "name": "David Zhao" },
+  "plugins": [
+    {
+      "name": "stuntstack",
+      "source": "./skills",
+      "description": "Set up Stuntstack, write and run AWS code against it, and find out why a call failed"
+    }
+  ]
+}

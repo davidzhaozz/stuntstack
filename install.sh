@@ -223,8 +223,11 @@ export COMPOSE_PROFILES=$addons
 save_env
 say "Add-ons: ${addons:-none}"
 
-# Another program may already use the X-Ray port. Our own container using it is fine.
-if [ -z "${STUNTSTACK_XRAY_PORT:-}" ] && ! compose port stuntstack 2000 >/dev/null 2>&1 && (exec 3<>/dev/tcp/127.0.0.1/2000) 2>/dev/null; then
+# Another program may already use the X-Ray port. If ours is running, it keeps the port it has.
+own=$(compose port stuntstack 2000 2>/dev/null || true)
+if [ -z "${STUNTSTACK_XRAY_PORT:-}" ] && [ -n "$own" ]; then
+  export STUNTSTACK_XRAY_PORT=${own##*:}
+elif [ -z "${STUNTSTACK_XRAY_PORT:-}" ] && (exec 3<>/dev/tcp/127.0.0.1/2000) 2>/dev/null; then
   export STUNTSTACK_XRAY_PORT=12000
   say "Port 2000 is in use, so X-Ray traces from your computer go to port 12000: export AWS_XRAY_DAEMON_ADDRESS=127.0.0.1:12000"
 fi
@@ -268,7 +271,12 @@ choose_ollama() {
     result=$(api POST model/check "{\"ollama_url\":$(quote "$url")}")
     case "$result" in *'"ok":true'*) break ;; esac
     say; say "Could not use Ollama: $(printf '%s' "$result" | field error)"
-    [ -z "$yes" ] || die "Ollama is not reachable. It is installed and running, but no model is set up."
+    if [ -n "$yes" ]; then
+      [ -z "$asked_for_model" ] || die "Ollama is not reachable. Stuntstack is installed and running, but no model is set up."
+      say "Continuing without a model. Everything else works; only Bedrock and agents need one."
+      say "To add one later, start Ollama and run this again, or use the Models page."
+      model=''; return
+    fi
     say "  1) Try again"; say "  2) Enter another address"; say "  3) Install or start Ollama on this computer"
     say "  4) Use AWS Bedrock instead"; say "  5) Finish without a model for now"
     ask choice "Choice" 1
@@ -321,7 +329,7 @@ choose_bedrock() {
 }
 
 step "Models"
-keep=''
+keep='' asked_for_model=$provider$url$model
 if [ -z "$provider" ] && [ -n "$yes" ]; then
   # Unattended updates leave an existing choice alone.
   if [ -z "$url$model" ]; then

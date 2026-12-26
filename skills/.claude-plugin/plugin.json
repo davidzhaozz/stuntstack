@@ -1,0 +1,9 @@
+{
+  "name": "stuntstack",
+  "version": "0.1.0",
+  "description": "Set up Stuntstack, write and run AWS code against it, and find out why a call failed",
+  "author": { "name": "David Zhao" },
+  "homepage": "https://github.com/davidzhaozz/stuntstack",
+  "license": "MIT",
+  "skills": ["./stuntstack-setup", "./stuntstack-develop", "./stuntstack-debug"]
+}
